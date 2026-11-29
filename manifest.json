@@ -85,7 +85,7 @@
     {
       "id": "dizipal",
       "name": "DiziPal",
-      "version": "1.0.18",
+      "version": "1.0.19",
       "description": "DiziPal - Turkce dizi ve film arsivi; PBKDF2+SHA512 player token -> dplayer82 HLS master.",
       "filename": "providers/dizipal.js",
       "supportedTypes": [
