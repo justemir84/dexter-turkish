@@ -1,7 +1,7 @@
 {
   "name": "Justelemir TR",
   "version": "1.2.0",
-  "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV ve YabanciDizi; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
+  "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi ve HDFilmDelisi; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
   "scrapers": [
     {
       "id": "sinemacc",
@@ -142,6 +142,27 @@
         "en"
       ],
       "logo": "https://www.google.com/s2/favicons?domain=yabancidizi.news&sz=128"
+    },
+    {
+      "id": "hdfilmdelisi",
+      "name": "HDFilmDelisi",
+      "version": "1.0.0",
+      "description": "hdfilmdelisi.one film/dizi saglayicisi. TMDB/IMDb eslesmesi, Vixolity/VidMody HLS zinciri, TR dublaj/altyazi ve gercek kalite/kodek bilgisi baslikta.",
+      "filename": "providers/hdfilmdelisi.js",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "tr",
+        "en"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=hdfilmdelisi.one&sz=128"
     }
   ]
 }
