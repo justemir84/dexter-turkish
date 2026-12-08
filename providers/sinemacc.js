@@ -786,6 +786,10 @@
               originalLanguage: info.originalLanguage
             };
             var st = buildStream(v, streamInfo, master, codec, config, btn.label, resolved.lng);
+            // Ayri ses rendisyonlari master'da: varyant tek basina sessiz
+            // olur, bu yuzden master URL'sini dondur (proof olmadigi icin
+            // tum rendisyon istekleri calisir).
+            if (master.audio && master.audio.length) st.url = resolved.url;
             if (resolved.subtitles && resolved.subtitles.length) {
               var haveSub = {};
               st.subtitles.forEach(function (s3) { haveSub[s3.url] = 1; });
