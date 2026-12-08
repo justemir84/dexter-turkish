@@ -396,13 +396,55 @@ function parseVixolitySubtitles(playlistText) {
   }
   return subs;
 }
-function toVixolityStream(url, subtitles, isSeries, sNum, eNum) {
-  var tag = isSeries ? "S" + (sNum || 1) + "E" + (eNum || 1) + " \u2022 [TR Dublaj & Altyaz\u0131l\u0131]" : "[TR Dublaj & Altyaz\u0131l\u0131]";
+function parseVixolityMaster(playlistText) {
+  var maxH = 0, codec = "";
+  var audios = [];
+  var lines = String(playlistText || "").split(/\r?\n/);
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i];
+    var am = line.match(/#EXT-X-MEDIA:TYPE=AUDIO[^"]*NAME="([^"]+)"(?:[^"]*LANGUAGE="([^"]+)")?/i) ||
+      line.match(/#EXT-X-MEDIA:TYPE=AUDIO[^"]*LANGUAGE="([^"]+)"/i);
+    if (/^#EXT-X-MEDIA:TYPE=AUDIO/i.test(line)) {
+      var nm = (line.match(/NAME="([^"]+)"/i) || [])[1] || "";
+      var lg = (line.match(/LANGUAGE="([^"]+)"/i) || [])[1] || "";
+      var code = lg.toLowerCase();
+      if (!code || code === "und") {
+        if (/türk|turk/i.test(nm)) code = "tr";
+        else if (/english|ingiliz/i.test(nm)) code = "en";
+      }
+      if (code && code !== "und" && audios.indexOf(code) === -1) audios.push(code);
+    } else if (/^#EXT-X-STREAM-INF:/i.test(line)) {
+      var rm = line.match(/RESOLUTION=\d+x(\d+)/i);
+      if (rm) maxH = Math.max(maxH, parseInt(rm[1], 10) || 0);
+      if (!codec) {
+        var cm = line.match(/CODECS="([^"]+)"/i);
+        if (cm) {
+          var cd = cm[1].toLowerCase();
+          if (/avc1|avc3/.test(cd)) codec = "H.264";
+          else if (/hev1|hvc1|hevc/.test(cd)) codec = "HEVC";
+          else if (/av01/.test(cd)) codec = "AV1";
+          else if (/vp09/.test(cd)) codec = "VP9";
+        }
+      }
+    }
+  }
+  var quality = maxH >= 2000 ? "4K" : maxH >= 1300 ? "1440p" : maxH >= 1000 ? "1080p" : maxH >= 700 ? "720p" : maxH >= 400 ? "480p" : maxH > 0 ? maxH + "p" : "1080p";
+  return { maxH, codec, audios, quality };
+}
+function toVixolityStream(url, subtitles, isSeries, sNum, eNum, mi) {
+  mi = mi || {};
+  var q = mi.quality || "1080p";
+  var audioLangs = mi.audios || [];
+  var hasTrAudio = audioLangs.indexOf("tr") >= 0;
+  var hasTrSub = (subtitles || []).some(function(s2) { return s2.language === "tr" || s2.lang === "tur" || s2.lang === "tr"; });
+  var tag = isSeries ? "S" + (sNum || 1) + "E" + (eNum || 1) + " \u2022 " : "";
+  var detail = hasTrAudio ? "[TR Dublaj]" : hasTrSub ? "[TR Altyaz\u0131l\u0131]" : "[Altyaz\u0131l\u0131]";
+  if (audioLangs.length) detail += " Ses: " + audioLangs.join("/");
   return {
-    name: "HDFilmDelisi",
-    title: "\u231C HDFilmDelisi \u231F | Vixolity \u2022 " + tag + " (1080p HLS)",
+    name: "HDFilmDelisi " + q + (mi.codec ? " " + mi.codec : ""),
+    title: "\u231C HDFilmDelisi \u231F | Vixolity \u2022 " + tag + detail + " (" + q + " HLS" + (mi.codec ? " \u2022 " + mi.codec : "") + ")",
     url,
-    quality: "1080p",
+    quality: q,
     provider: "hdfilmdelisi",
     headers: VIXOLITY_HEADERS,
     format: "hls",
@@ -511,7 +553,7 @@ function getStreams(tmdbIdOrArgs, mediaType, seasonNum, episodeNum) {
             if (vr.ok) {
               var vt = yield vr.text();
               var subs = parseVixolitySubtitles(vt);
-              streams.push(toVixolityStream(directVix, subs, false));
+              streams.push(toVixolityStream(directVix, subs, false, 1, 1, parseVixolityMaster(vt)));
               seenUrls.add(directVix);
             }
           }
@@ -531,7 +573,7 @@ function getStreams(tmdbIdOrArgs, mediaType, seasonNum, episodeNum) {
           var vTxt = yield vRes.text();
           if (vTxt.includes("#EXTM3U")) {
             var vSubs = parseVixolitySubtitles(vTxt);
-            streams.push(toVixolityStream(vixUrl, vSubs, isSeries, s, e));
+            streams.push(toVixolityStream(vixUrl, vSubs, isSeries, s, e, parseVixolityMaster(vTxt)));
             seenUrls.add(vixUrl);
           }
         }
@@ -549,7 +591,7 @@ function getStreams(tmdbIdOrArgs, mediaType, seasonNum, episodeNum) {
             var sTxt = yield sRes.text();
             if (sTxt.includes("#EXTM3U")) {
               var sSubs = parseVixolitySubtitles(sTxt);
-              streams.push(toVixolityStream(sUrl, sSubs, false));
+              streams.push(toVixolityStream(sUrl, sSubs, false, 1, 1, parseVixolityMaster(sTxt)));
               seenUrls.add(sUrl);
             }
           }
