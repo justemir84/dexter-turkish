@@ -1,7 +1,7 @@
 {
   "name": "Justelemir TR",
-  "version": "1.2.5",
-  "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix ve HDFilmDelisi; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
+  "version": "1.2.6",
+  "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi ve SezonlukDizi; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
   "scrapers": [
     {
       "id": "sinemacc",
@@ -251,6 +251,26 @@
         "en"
       ],
       "logo": "https://www.google.com/s2/favicons?domain=dizifilm.life&sz=128"
+    },
+    {
+      "id": "sezonlukdizi",
+      "name": "SezonlukDizi",
+      "version": "1.0.0",
+      "description": "sezonlukdizi.cc dizi saglayicisi. TMDB baslik + yil dogrulamali arama eslesmesi, TR altyazi/dublaj Filemoon HLS kaynaklari (ECDSA attest + PoW + AES-GCM playback cozum zinciri).",
+      "filename": "providers/sezonlukdizi.js",
+      "supportedTypes": [
+        "tv"
+      ],
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "tr",
+        "en"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=sezonlukdizi.cc&sz=128"
     }
   ]
 }
