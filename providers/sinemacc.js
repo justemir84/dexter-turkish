@@ -168,6 +168,16 @@
       .catch(function () { return null; });
   }
 
+  // Yonlendirme sonrasi final URL'i de dondurur (VidMoly embed cozumunde gerekli).
+  function fetchTextWithUrl(url, opts, retries) {
+    return fetchRawRetry(url, opts, TIMEOUT, retries === undefined ? 1 : retries)
+      .then(function (res) {
+        if (!res || !res.ok) return null;
+        return res.text().then(function (t) { return { text: t, url: res.url || url }; });
+      })
+      .catch(function () { return null; });
+  }
+
   function requestBuffer(url, opts, retries) {
     return fetchRawRetry(url, opts, 8000, retries === undefined ? 0 : retries)
       .then(function (res) {
@@ -292,7 +302,7 @@
       var label = stripTags(m[2]);
       var u = atobSafe(m[1]);
       if (!/^https?:\/\//i.test(u)) continue;
-      if (!/player\.filmizle\.in/i.test(u)) continue;
+      if (!/player\.filmizle\.in/i.test(u) && !/sinemacc\.com\/_bm\//i.test(u)) continue;
       if (/fragman|trailer| youtube /i.test(label + " " + u)) continue;
       buttons.push({ playerUrl: u, label: label });
     }
@@ -394,7 +404,54 @@
 
   // -------------------------------------------------------------- player / HLS
 
+  function capLangOf(text) {
+    var s = String(text || "").toLowerCase();
+    if (/türk|turk|_tr[\/._-]|^tr$/.test(s)) return "tr";
+    if (/english|ingiliz|_en[\/._-]|^en$/.test(s)) return "en";
+    return "und";
+  }
+
+  // sinemacc.com/_bm/<id> -> VidMoly embed iframe -> JW setup sources[0].file
+  function resolveVidmoly(bmUrl) {
+    return requestText(bmUrl, {
+      headers: { "User-Agent": UA, "Referer": BASE + "/" }
+    }, 1).then(function (html) {
+      if (!html) return null;
+      var im = html.match(/<iframe[^>]+src=["']([^"']+)["']/i);
+      if (!im) return null;
+      var embedUrl = resolveUrl(bmUrl, decodeEntities(im[1]));
+      return fetchTextWithUrl(embedUrl, {
+        headers: { "User-Agent": UA, "Referer": BASE + "/" }
+      }, 1).then(function (page) {
+        if (!page) return null;
+        var fm = page.text.match(/sources:\s*\[\s*\{\s*file:\s*'([^']+)'/);
+        if (!fm) fm = page.text.match(/file:\s*['"](https?:\/\/[^'"]+\.m3u8[^'"]*)['"]/);
+        if (!fm) return null;
+        var captions = [], seenCap = {}, capRe = /(?:file|src):\s*["']([^"']+)["'][^}]{0,240}?kind:\s*["']captions["']/gi, cm;
+        while ((cm = capRe.exec(page.text)) !== null) {
+          var cu = resolveUrl(page.url, cm[1]);
+          if (seenCap[cu]) continue;
+          seenCap[cu] = true;
+          var seg = page.text.slice(cm.index, cm.index + 400);
+          var lab = (seg.match(/label:\s*["']([^"']+)["']/i) || [])[1] || "";
+          captions.push({ url: cu, language: capLangOf(lab + " " + cu), label: lab || capLangOf(cu) });
+        }
+        return {
+          id: "vidmoly",
+          hls: /\.m3u8/i.test(fm[1]),
+          url: fm[1],
+          lng: "",
+          playerUrl: page.url,
+          kind: "vidmoly",
+          captions: captions,
+          subtitles: captions
+        };
+      });
+    });
+  }
+
   function resolvePlayer(playerUrl) {
+    if (/\/_bm\//i.test(playerUrl)) return resolveVidmoly(playerUrl);
     var m = playerUrl.match(/\/(?:embed|video)\/([^\/?#]+)/i);
     if (!m) return Promise.resolve(null);
     var id = m[1];
@@ -572,10 +629,11 @@
     return requestText(variantUrl, { headers: headers }, 0).then(function (pl) {
       if (!pl) return null;
       var lines = pl.split(/\r?\n/), seg = "";
-      for (var i = 0; i < lines.length; i++) {
+      var mapM = pl.match(/#EXT-X-MAP:URI="([^"]+)"/i);
+      if (mapM) seg = resolveUrl(variantUrl, mapM[1]);
+      for (var i = 0; !seg && i < lines.length; i++) {
         var l = lines[i].trim();
-        if (/^https?:\/\//i.test(l)) { seg = l; break; }
-        if (l.charAt(0) === "/") { seg = resolveUrl(variantUrl, l); break; }
+        if (l && l.charAt(0) !== "#") { seg = resolveUrl(variantUrl, l); break; }
       }
       if (!seg) return null;
       var h = {};
@@ -697,6 +755,11 @@
         var config = { audio: [], captions: {} };
         return requestText(resolved.playerUrl, { headers: playerHeaders }, 1).then(function (phtml) {
           if (phtml) config = parsePlayerConfig(phtml);
+          if (resolved.captions && resolved.captions.length) {
+            resolved.captions.forEach(function (cc) {
+              if (cc.language && !config.captions[cc.language]) config.captions[cc.language] = cc.label || cc.language;
+            });
+          }
           return requestText(resolved.url, { headers: { "User-Agent": UA, "Referer": resolved.playerUrl } }, 1);
         }).then(function (masterText) {
           if (!masterText) return next(i + 1);
@@ -722,7 +785,23 @@
               quality: page.quality,
               originalLanguage: info.originalLanguage
             };
-            out.push(buildStream(v, streamInfo, master, codec, config, btn.label, resolved.lng));
+            var st = buildStream(v, streamInfo, master, codec, config, btn.label, resolved.lng);
+            if (resolved.subtitles && resolved.subtitles.length) {
+              var haveSub = {};
+              st.subtitles.forEach(function (s3) { haveSub[s3.url] = 1; });
+              resolved.subtitles.forEach(function (s2) {
+                var u2 = resolveUrl(resolved.url, s2.url);
+                if (!haveSub[u2]) {
+                  st.subtitles.push({
+                    url: u2,
+                    language: langName(s2.language || s2.label || ""),
+                    name: s2.label || s2.name || "Altyazı",
+                    headers: { "User-Agent": UA, "Referer": resolved.playerUrl }
+                  });
+                }
+              });
+            }
+            out.push(st);
             return next(i + 1);
           });
         });
