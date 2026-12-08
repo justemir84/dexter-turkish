@@ -419,22 +419,33 @@
   // -------------------------------------------------------------- eslesme
 
   function score(candidate, info) {
-    if (!candidate.year || !info.year) return 0;
-    var diff = Math.abs(parseInt(candidate.year, 10) - parseInt(info.year, 10));
-    if (diff > 1) return -1;
     var a = normTitle(candidate.title);
+    if (!a) return 0;
     var best = 0;
     for (var i = 0; i < info.titles.length; i++) {
       var b = normTitle(info.titles[i]);
       if (!b) continue;
       if (a === b) { best = Math.max(best, 100); continue; }
       if (a.indexOf(b) === 0 || b.indexOf(a) === 0) { best = Math.max(best, 70); continue; }
-      var ta = a.split(" "), tb = b.split(" "), common = 0;
+      var ta = a.split(" ").filter(function (w) { return !!w; });
+      var tb = b.split(" ").filter(function (w) { return !!w; });
+      // Kelime kume kapsama: kisa basliktaki tum kelimeler digerinde varsa
+      // (orn. "John Wick 4" <-> "John Wick Chapter 4") guclu eslesme.
+      var aInB = ta.every(function (w) { return tb.indexOf(w) >= 0; });
+      var bInA = tb.every(function (w) { return ta.indexOf(w) >= 0; });
+      if ((aInB || bInA) && Math.min(ta.length, tb.length) >= 2) { best = Math.max(best, 80); continue; }
+      var common = 0;
       for (var j = 0; j < ta.length; j++) {
-        if (ta[j].length > 2 && tb.indexOf(ta[j]) >= 0) common++;
+        if ((ta[j].length > 2 || /^\d+$/.test(ta[j])) && tb.indexOf(ta[j]) >= 0) common++;
       }
       best = Math.max(best, Math.round((50 * common) / Math.max(ta.length, tb.length, 1)));
     }
+    if (!candidate.year || !info.year) {
+      // Yil yoksa sadece cok guclu baslik eslesmesini kabul et.
+      return best >= 80 ? best - 20 : 0;
+    }
+    var diff = Math.abs(parseInt(candidate.year, 10) - parseInt(info.year, 10));
+    if (diff > 1) return -1;
     return best;
   }
 
@@ -668,6 +679,21 @@
       if (!buffer) return null;
       var a = new Uint8Array(buffer);
       var i;
+      // fMP4 init/segment ise kutu adlarindan codec'i anla.
+      var head = "";
+      var hMax = Math.min(a.length, 65536);
+      for (i = 0; i < hMax; i++) head += String.fromCharCode(a[i]);
+      var fVideo = "";
+      if (head.indexOf("hvcC") >= 0) fVideo = "HEVC";
+      else if (head.indexOf("avcC") >= 0) fVideo = "H.264";
+      else if (head.indexOf("vp09") >= 0 || head.indexOf("vp08") >= 0) fVideo = "VP9";
+      else if (head.indexOf("av01") >= 0) fVideo = "AV1";
+      if (fVideo) {
+        var fAudio = head.indexOf("mp4a") >= 0 ? "AAC" : (head.indexOf("ec-3") >= 0 ? "E-AC3" : (head.indexOf("ac-3") >= 0 ? "AC-3" : ""));
+        var fParts = [fVideo];
+        if (fAudio) fParts.push(fAudio);
+        return { video: fVideo, audio: fAudio, profile: "", level: "", languages: [], tag: fParts.join(" | ") };
+      }
       var max = Math.min(a.length, 188 * 700);
       for (i = 0; i + 188 <= max; i += 188) {
         if (a[i] !== 0x47) continue;
@@ -747,10 +773,11 @@
     return requestText(variantUrl, { headers: headers }, 0).then(function (pl) {
       if (!pl) return null;
       var lines = pl.split(/\r?\n/), seg = "";
-      for (var i = 0; i < lines.length; i++) {
+      var mapM = pl.match(/#EXT-X-MAP:URI="([^"]+)"/i);
+      if (mapM) seg = resolveUrl(variantUrl, mapM[1]);
+      for (var i = 0; !seg && i < lines.length; i++) {
         var l = lines[i].trim();
-        if (/^https?:\/\//i.test(l)) { seg = l; break; }
-        if (l.charAt(0) === "/") { seg = resolveUrl(variantUrl, l); break; }
+        if (l && l.charAt(0) !== "#") { seg = resolveUrl(variantUrl, l); break; }
       }
       if (!seg) return null;
       var h = {};
@@ -781,8 +808,25 @@
     }
 
     var audioLangs = [];
-    for (var i = 0; i < master.audio.length; i++) audioLangs.push(langName(master.audio[i].language));
-    audioLangs = unique(audioLangs);
+    for (var i = 0; i < master.audio.length; i++) {
+      var ar = master.audio[i];
+      var ac = langName(ar.language);
+      if (!ac || ac === "und") {
+        var nm = String(ar.name || "").toLowerCase();
+        if (/türk|turk/.test(nm)) ac = "tr";
+        else if (/english|ingiliz/.test(nm)) ac = "en";
+        else ac = nm || ac;
+      }
+      audioLangs.push(ac);
+    }
+    // Mux'lu akislarda dil bilgisi TS PMT'sinden gelir (codec.languages).
+    if (codec && codec.languages && codec.languages.length) {
+      for (var ci = 0; ci < codec.languages.length; ci++) {
+        var cl = langName(codec.languages[ci]);
+        if (cl && cl !== "und" && audioLangs.indexOf(cl) === -1) audioLangs.push(cl);
+      }
+    }
+    audioLangs = unique(audioLangs.filter(function (x) { return !!x && x !== "und"; }));
     audioLangs.sort(function (a, b) {
       if (a === "tr") return -1;
       if (b === "tr") return 1;
@@ -790,10 +834,28 @@
     });
     var subLangs = [];
     for (var j = 0; j < subs.length; j++) subLangs.push(subs[j].language);
+    if (!subLangs.length && master.subtitles && master.subtitles.length) {
+      for (var sj = 0; sj < master.subtitles.length; sj++) {
+        subLangs.push(langName(master.subtitles[sj].language !== "und" ? master.subtitles[sj].language : master.subtitles[sj].name));
+      }
+    }
     subLangs = unique(subLangs);
 
+    // Dublaj bilgisi: kaynak grubu (part) > sayfa etiketi > ses rendisyonu.
+    var srcPartLow = String((source && source.part) || "").toLowerCase();
+    var srcIsDubPart = /dublaj/.test(srcPartLow);
+    var srcSubOnly = /altyazi|altsub/.test(srcPartLow) && !srcIsDubPart;
+    var isDub = srcIsDubPart ||
+      (!srcSubOnly && !!info.dub) ||
+      (audioLangs.indexOf("tr") >= 0 && info.originalLanguage && info.originalLanguage !== "tr");
+    if (isDub && audioLangs.indexOf("tr") === -1) audioLangs.unshift("tr");
+    if (srcSubOnly && !audioLangs.length && info.originalLanguage &&
+        info.originalLanguage !== "tr" && info.originalLanguage !== "und") {
+      audioLangs.push(info.originalLanguage);
+    }
+
     var tags = [];
-    if (info.dub) tags.push("TR Dublaj");
+    if (isDub) tags.push("TR Dublaj");
     if (subLangs.length) tags.push("Alt: " + subLangs.join("/"));
     if (audioLangs.length) tags.push("Ses: " + audioLangs.join("/"));
     if (codecTag) tags.push(codecTag);
@@ -818,7 +880,7 @@
       provider: "setfilmizle",
       headers: streamHeaders,
       subtitles: subs,
-      _dub: !!info.dub,
+      _dub: isDub,
       _sub: subLangs.length > 0,
       _audioLangs: audioLangs,
       _captionLangs: subLangs,
@@ -857,11 +919,15 @@
       var codecHeaders = { "User-Agent": UA, "Referer": bridge.bridgeUrl || bridge.manifestUrl };
       if (codecProof) codecHeaders["X-Sp"] = codecProof;
       return probeCodec(v.url, codecHeaders).then(function (codec) {
+        var srcPart = String((source && source.part) || "");
+        var sourceDub = /dublaj/i.test(srcPart) ||
+          (/turkce/i.test(srcPart) && !/altyazi|altsub|sub/i.test(srcPart));
         var streamInfo = {
           titles: info.titles,
           year: info.year,
           title: page.title,
-          dub: page.dub,
+          dub: page.dub || sourceDub,
+          originalLanguage: info.originalLanguage || "",
           episodeLabel: page.label || "",
           bridgeUrl: bridge.bridgeUrl || bridge.manifestUrl
         };
