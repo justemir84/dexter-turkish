@@ -13,6 +13,11 @@
  *   - Dublaj / altyazi bilgisi (sayfa etiketi + VTT listesi)
  *   - HLS kalite, ses/altyazi rendisyonlari
  *   - Kodek: master CODECS varsa oradan, yoksa ilk TS segmentinin PMT/SPS'sinden
+ *   - Ayrı ses rendisyonu olan master'larda varyant URL'i yerine master
+ *     URL'i donulur. fastplay playlistleri X-Sp kanitini tek kullanimlik
+ *     istedigi icin oynaticiya ExoPlayer UA'si verilir; sunucu bu UA'da
+ *     kaniti istemez/ saymaz, boylece master + varyant + ses playlistleri
+ *     sirasiyla acilabilir (aksi halde tek varyant sessiz oynar).
  *
  * Hermes/QuickJS uyumu: ES5 + Promise. const/let, arrow, async/await,
  * template literal, Buffer, URL ve URLSearchParams KULLANILMAZ.
@@ -22,6 +27,10 @@
 
   var BASE = "https://www.setfilmizle.ltd";
   var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  // fastplay, tarayici UA'sinda her playlist istegi icin taze X-Sp ister
+  // (tek kullanimlik). ExoPlayer UA'sinda kanit istemez; oynaticiya bu
+  // UA verildiginde master/varyant/ses playlistleri tekrar tekrar acilir.
+  var PLAYER_UA = "ExoPlayerLib/2.19.1 (Linux; Android 14; Pixel 8) ExoPlayerExtension/2.19.1";
   var TMDB_API_KEY_FALLBACK = "439c478a771f35c05022f9feabcca01c";
   var TIMEOUT = 12000;
   var TAG = "[setfilmizle]";
@@ -628,6 +637,7 @@
     var a = parseAttribs(line.replace(/^#EXT-X-MEDIA:TYPE=[^,]*,?/i, ""));
     return {
       kind: kind,
+      group: a["GROUP-ID"] || "",
       language: a.LANGUAGE || "und",
       name: a.NAME || a.LANGUAGE || kind,
       url: a.URI ? String(a.URI).replace(/^"|"$/g, "") : "",
@@ -868,13 +878,15 @@
       (info.year ? " (" + info.year + ")" : "") +
       (info.episodeLabel ? " " + info.episodeLabel : "");
     var title = baseTitle + " [" + tags.join(" | ") + "]";
-    var streamHeaders = { "User-Agent": UA, "Referer": info.bridgeUrl || BASE + "/" };
+    var streamHeaders = { "User-Agent": info._playerUA || UA, "Referer": info.bridgeUrl || BASE + "/" };
     if (proof) streamHeaders["X-Sp"] = proof;
 
     return {
       name: "SetFilmizle " + (codecTag || quality),
       title: title,
-      url: variant.url,
+      // Ayrı ses rendisyonu varsa varyant tek başına sessizdir; master
+      // donulur, oynatici ses grubunu (DEFAULT olan dahil) kendisi secer.
+      url: info._playbackUrl || variant.url,
       quality: quality,
       isM3u8: true,
       type: "hls",
@@ -883,6 +895,7 @@
       headers: streamHeaders,
       subtitles: subs,
       _dub: isDub,
+      _master: !!info._playbackUrl,
       _audioPlayable: !info._videoOnly,
       _sub: subLangs.length > 0,
       _audioLangs: audioLangs,
@@ -908,14 +921,28 @@
       if (!master.variants.length) return [];
 
       // Rendisyonlu master'larda varyant tek basina sessizdir (ses ayri
-      // rendisyonda); PMT'de ses akisi olan mux'lu varyant varsa onu sec.
-      // X-Sp proof tek kullanimlik oldugu icin her probe taze proof'la yapilir.
+      // rendisyonda). En ust varyant bir ses grubuna bagliysa varyant yerine
+      // master URL'i donulur; oynatici varyant + ses playlistlerini (ve
+      // DEFAULT ses rendisyonunu) kendisi acar. Bagli degilse PMT'sinde ses
+      // akisi olan mux'lu varyant aranir.
+      // X-Sp proof tek kullanimlik oldugu icin her probe taze proof'la yapilir;
+      // oynaticiya ise proof'un tek kullanim sorununu ortadan kaldiran
+      // ExoPlayer UA'si verilir (streamProof yedek olarak kalir).
       var sorted = master.variants.slice().sort(function (a2, b2) {
         return (parseInt(b2.BANDWIDTH || b2.BW || "0", 10) || 0) -
           (parseInt(a2.BANDWIDTH || a2.BW || "0", 10) || 0);
       });
       var hasRend = master.audio.length > 0;
-      var probes = sorted.slice(0, hasRend ? 3 : 1);
+      var audioGroups = [];
+      for (var ai = 0; ai < master.audio.length; ai++) {
+        if (master.audio[ai].group && audioGroups.indexOf(master.audio[ai].group) < 0) {
+          audioGroups.push(master.audio[ai].group);
+        }
+      }
+      var topGroup = String(sorted[0].AUDIO || "");
+      var useMaster = !!hasRend && !!topGroup &&
+        (audioGroups.indexOf(topGroup) >= 0 || !audioGroups.length);
+      var probes = sorted.slice(0, (hasRend && !useMaster) ? 3 : 1);
       function prepVariant(vv) {
         vv.height = (vv.RESOLUTION.match(/\d+x(\d+)/i) || [])[1] || "";
         vv.bandwidth = vv.BANDWIDTH || vv.BW || "";
@@ -930,7 +957,7 @@
         if (pf) hdrs["X-Sp"] = pf;
         return probeCodec(cand.url, hdrs).then(function (codec) {
           var entry = { v: cand, codec: codec };
-          if (!hasRend || (codec && codec.audio)) return entry;
+          if (useMaster || !hasRend || (codec && codec.audio)) return entry;
           return probeNext(idx + 1, fallback || entry);
         });
       }
@@ -938,20 +965,53 @@
         if (!entry) return [];
         var v = entry.v;
         var codec = entry.codec;
-        var srcPart = String((source && source.part) || "");
-        var sourceDub = /dublaj/i.test(srcPart) ||
-          (/turkce/i.test(srcPart) && !/altyazi|altsub|sub/i.test(srcPart));
-        var streamInfo = {
-          titles: info.titles,
-          year: info.year,
-          title: page.title,
-          dub: page.dub || sourceDub,
-          originalLanguage: info.originalLanguage || "",
-          episodeLabel: page.label || "",
-          bridgeUrl: bridge.bridgeUrl || bridge.manifestUrl,
-          _videoOnly: hasRend && !(codec && codec.audio)
-        };
-        return [buildStream(v, streamInfo, master, codec, bridge.subs, source, streamProof)];
+        function finish(finalCodec) {
+          var srcPart = String((source && source.part) || "");
+          var sourceDub = /dublaj/i.test(srcPart) ||
+            (/turkce/i.test(srcPart) && !/altyazi|altsub|sub/i.test(srcPart));
+          var streamInfo = {
+            titles: info.titles,
+            year: info.year,
+            title: page.title,
+            dub: page.dub || sourceDub,
+            originalLanguage: info.originalLanguage || "",
+            episodeLabel: page.label || "",
+            bridgeUrl: bridge.bridgeUrl || bridge.manifestUrl,
+            _videoOnly: hasRend && !(finalCodec && finalCodec.audio) && !useMaster,
+            _playbackUrl: useMaster ? bridge.manifestUrl : "",
+            _playerUA: bridge.sp ? PLAYER_UA : ""
+          };
+          return [buildStream(v, streamInfo, master, finalCodec, bridge.subs, source, streamProof)];
+        }
+        if (!useMaster) return finish(codec);
+        // Etiket icin varsayilan ses rendisyonunun kodegini de oku (or. AAC);
+        // varyant TS'i yalniz video tasir, etikette ses kodegi gorunmezdi.
+        var defAudio = null;
+        for (var di = 0; di < master.audio.length; di++) {
+          if (!master.audio[di].url) continue;
+          if (!defAudio || (master.audio[di].def && !defAudio.def)) defAudio = master.audio[di];
+          if (defAudio.def) break;
+        }
+        if (!defAudio) return finish(codec);
+        var apf = bridge.sp ? makeXSp(bridge.sp, bridge.spT, bridge.capturedAt, 0) : "";
+        var ahdrs = { "User-Agent": UA, "Referer": bridge.bridgeUrl || bridge.manifestUrl };
+        if (apf) ahdrs["X-Sp"] = apf;
+        return probeCodec(resolveUrl(bridge.manifestUrl, defAudio.url), ahdrs).then(function (acodec) {
+          if (acodec && acodec.audio) {
+            var baseTag = codec && codec.tag ? codec.tag : "";
+            var merged = {
+              video: codec ? codec.video : "",
+              audio: acodec.audio,
+              profile: codec ? codec.profile : "",
+              level: codec ? codec.level : "",
+              languages: (codec && codec.languages) || [],
+              tag: (baseTag && baseTag.indexOf(acodec.audio) >= 0) ? baseTag :
+                (baseTag ? baseTag + " | " + acodec.audio : acodec.audio)
+            };
+            return finish(merged);
+          }
+          return finish(codec);
+        });
       });
     });
   }
