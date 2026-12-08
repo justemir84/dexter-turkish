@@ -1,38 +1,71 @@
-// @provider {"id": "dizipal", "name": "DiziPal", "types": ["movie", "tv"], "domain": "dizipal1597.com", "formats": ["m3u8"], "sample": "tt0133093:movie:1:1", "description": "DiziPal - Turkce dizi ve film arsivi; PBKDF2+SHA512 player token -> dplayer82 HLS master.", "verified": true, "version":"1.0.18"}
+// @provider {"id": "dizipal", "name": "DiziPal", "types": ["movie", "tv"], "domain": "dizipal2165.com", "formats": ["m3u8", "mp4"], "sample": "tt0133093:movie:1:1", "description": "DiziPal (2165) - Turkce dizi ve film arsivi; ajax-search -> data-cfg -> ajax-player-config -> embed (xupload/fireplayer) HLS.", "verified": true, "version":"1.0.20"}
 /**
- * dizipal — Nuvio provider (bb-nuvio).
- * Flow: Cinemeta title -> POST /api/mj {action:searchContent} -> content/episode page
- *       -> `enc` fields (ciphertext/iv/salt/k) -> PBKDF2-HMAC-SHA512(999) + AES-256-CBC
- *       -> dplayer82 player -> NP_CONFIG master (or legacy openPlayer) -> HLS variants.
- * The player CDN's Cloudflare rule 403s Chrome-style UAs (regardless of TLS) and undici's TLS
- * fingerprint, so requests carry a Firefox UA; that passes both the CDN and the Wikidata lookup.
- * The site moved from dizipal1592.com to dizipal1595.com; 1592 301s, and a redirected POST
- * turns into a GET, which /api/mj rejects with 405.
+ * dizipal — Nuvio provider (bb-nuvio), dizipal2165.com sürümü.
+ * Eski 1599 sitesi (PBKDF2/AES enc + dplayer82) Cloudflare challenge arkasına
+ * geçtiği için bu akış kullanılamıyor; 2165 ayrı bir PHP sitesidir.
+ * Flow: Cinemeta/wikidata başlığı -> GET /ajax-search -> /film/<slug> veya
+ *       /dizi/<slug> -> /bolum/<slug>-<S>-sezon-<E>-bolum -> data-cfg ->
+ *       POST /ajax-player-config {v,t,p} -> embed sayfası (xupload file: veya
+ *       packed FirePlayer -> /player/index.php?do=getVideo securedLink) -> HLS master.
+ * /bolum ve bazı /film sayfaları _bcs doğrulama ara sayfası verebilir:
+ * meta (_bc/_bn/_bk/_br) + SHA-256 PoW -> POST /_bc_verify -> _bc_ok cookie.
+ * Cookie'ler host bazlı jar'da elle taşınır (ortam cookie saklamayabilir).
  */
 
 var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
-var BASE = "https://dizipal1599.com";
-var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-var K512HEX =
-  "428a2f98d728ae22 7137449123ef65cd b5c0fbcfec4d3b2f e9b5dba58189dbbc 3956c25bf348b538 59f111f1b605d019 923f82a4af194f9b ab1c5ed5da6d8118 " +
-  "d807aa98a3030242 12835b0145706fbe 243185be4ee4b28c 550c7dc3d5ffb4e2 72be5d74f27b896f 80deb1fe3b1696b1 9bdc06a725c71235 c19bf174cf692694 " +
-  "e49b69c19ef14ad2 efbe4786384f25e3 0fc19dc68b8cd5b5 240ca1cc77ac9c65 2de92c6f592b0275 4a7484aa6ea6e483 5cb0a9dcbd41fbd4 76f988da831153b5 " +
-  "983e5152ee66dfab a831c66d2db43210 b00327c898fb213f bf597fc7beef0ee4 c6e00bf33da88fc2 d5a79147930aa725 06ca6351e003826f 142929670a0e6e70 " +
-  "27b70a8546d22ffc 2e1b21385c26c926 4d2c6dfc5ac42aed 53380d139d95b3df 650a73548baf63de 766a0abb3c77b2a8 81c2c92e47edaee6 92722c851482353b " +
-  "a2bfe8a14cf10364 a81a664bbc423001 c24b8b70d0f89791 c76c51a30654be30 d192e819d6ef5218 d69906245565a910 f40e35855771202a 106aa07032bbd1b8 " +
-  "19a4c116b8d2d0c8 1e376c085141ab53 2748774cdf8eeb99 34b0bcb5e19b48a8 391c0cb3c5c95a63 4ed8aa4ae3418acb 5b9cca4f7763e373 682e6ff3d6b2b8a3 " +
-  "748f82ee5defb2fc 78a5636f43172f60 84c87814a1f0ab72 8cc702081a6439ec 90befffa23631e28 a4506cebde82bde9 bef9a3f7b2c67915 c67178f2e372532b " +
-  "ca273eceea26619c d186b8c721c0c207 eada7dd6cde0eb1e f57d4f7fee6ed178 06f067aa72176fba 0a637dc5a2c898a6 113f9804bef90dae 1b710b35131c471b " +
-  "28db77f523047d84 32caab7b40c72493 3c9ebe0a15c9bebc 431d67c49c100d4c 4cc5d4becb3e42b6 597f299cfc657e2a 5fcb6fab3ad6faec 6c44198c4a475817";
-var IV512HEX =
-  "6a09e667f3bcc908 bb67ae8584caa73b 3c6ef372fe94f82b a54ff53a5f1d36f1 510e527fade682d1 9b05688c2b3e6c1f 1f83d9abfb41bd6b 5be0cd19137e2179";
+var BASE = "https://dizipal2165.com";
+
+// ------------------------------------------------------------------ cookies
+
+var cookieJar = {};
+function hostOf(url) {
+  var m = String(url || "").match(/^https?:\/\/([^\/]+)/i);
+  return m ? m[1].toLowerCase() : "";
+}
+function captureCookie(res, url) {
+  try {
+    if (!res || !res.headers) return;
+    var list = [];
+    if (typeof res.headers.getSetCookie === "function") list = res.headers.getSetCookie() || [];
+    if (!list.length && typeof res.headers.get === "function") {
+      var sc = res.headers.get("set-cookie");
+      if (sc) list = [sc];
+    }
+    if (!list.length) return;
+    var host = hostOf(url);
+    if (!host) return;
+    var jar = cookieJar[host] || (cookieJar[host] = {});
+    for (var i = 0; i < list.length; i++) {
+      var parts = String(list[i]).split(/,(?=\s*[^;,=]+\s*=)/);
+      for (var j = 0; j < parts.length; j++) {
+        var kv = String(parts[j]).split(";")[0].trim();
+        var eq = kv.indexOf("=");
+        if (eq > 0) jar[kv.slice(0, eq)] = kv.slice(eq + 1);
+      }
+    }
+  } catch (e) {}
+}
+function cookieFor(url) {
+  var jar = cookieJar[hostOf(url)];
+  if (!jar) return null;
+  var out = [];
+  for (var k in jar) {
+    if (Object.prototype.hasOwnProperty.call(jar, k)) out.push(k + "=" + jar[k]);
+  }
+  return out.length ? out.join("; ") : null;
+}
 
 function text(url, opts) {
   var o = opts || {};
   var headers = { "User-Agent": UA, "Accept-Language": "tr-TR,tr;q=0.9" };
   if (o.referer) headers.Referer = o.referer;
   if (o.headers) for (var k in o.headers) headers[k] = o.headers[k];
+  if (!headers.Cookie) {
+    var c = cookieFor(url);
+    if (c) headers.Cookie = c;
+  }
   return fetch(url, { method: o.method || "GET", headers: headers, body: o.body }).then(function (r) {
+    captureCookie(r, url);
     if (!r.ok) throw new Error("HTTP " + r.status + " " + url);
     return r.text();
   });
@@ -48,6 +81,16 @@ function origin(url) {
   return m ? m[1] : null;
 }
 
+function abs(base, href) {
+  if (/^https?:/i.test(href)) return href;
+  if (href.slice(0, 2) === "//") return "https:" + href;
+  if (href.charAt(0) === "/") {
+    var root = origin(base);
+    return root ? root + href : href;
+  }
+  return base.replace(/[^/]*$/, "") + href;
+}
+
 /** Nuvio yalnız progressive indirir; HLS'yi işaretle ki sahte dosya inmesin (fragment HTTP'de gönderilmez). */
 function hlsNoDownload(url) {
   var u = String(url || "");
@@ -55,299 +98,88 @@ function hlsNoDownload(url) {
   return u + "#.m3u8";
 }
 
-/** atob is absent in the Nuvio sandbox: base64 -> byte array by hand. */
-function bytes(value) {
-  var s = String(value || "").replace(/[^A-Za-z0-9+/=]/g, "");
-  var out = [];
-  var i, a, b, c, d;
-  for (i = 0; i < s.length; i += 4) {
-    a = B64.indexOf(s.charAt(i));
-    b = B64.indexOf(s.charAt(i + 1));
-    c = B64.indexOf(s.charAt(i + 2));
-    d = B64.indexOf(s.charAt(i + 3));
-    if (a < 0 || b < 0) break;
-    out.push((a << 2) | (b >> 4));
-    if (c > -1 && c !== 64) out.push(((b & 15) << 4) | (c >> 2));
-    if (d > -1 && d !== 64) out.push(((c & 3) << 6) | d);
-  }
-  return out;
+function norm(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
 }
 
-function hexBytes(value) {
-  var s = String(value || "");
-  var out = [];
-  for (var i = 0; i + 1 < s.length; i += 2) out.push(parseInt(s.substr(i, 2), 16));
-  return out;
-}
+// ------------------------------------------------------------------ SHA-256 (PoW için; eski dizipal'dan)
 
-function utf8(list) {
-  var out = "";
-  var i = 0;
-  while (i < list.length) {
-    var c = list[i++];
-    if (c < 128) out += String.fromCharCode(c);
-    else if (c > 191 && c < 224) out += String.fromCharCode(((c & 31) << 6) | (list[i++] & 63));
-    else if (c > 223 && c < 240) out += String.fromCharCode(((c & 15) << 12) | ((list[i++] & 63) << 6) | (list[i++] & 63));
-    else {
-      var cp = ((c & 7) << 18) | ((list[i++] & 63) << 12) | ((list[i++] & 63) << 6) | (list[i++] & 63);
-      cp -= 0x10000;
-      out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 1023));
-    }
-  }
-  return out;
-}
-
-function chars(value) {
-  var out = [];
-  for (var i = 0; i < value.length; i++) out.push(value.charCodeAt(i) & 0xff);
-  return out;
-}
-
-// ------------------------------------------------------------------ SHA-512
-
-function pairs(hex) {
-  var out = [];
-  var parts = hex.split(" ");
-  for (var i = 0; i < parts.length; i++) {
-    out.push([parseInt(parts[i].slice(0, 8), 16), parseInt(parts[i].slice(8), 16)]);
-  }
-  return out;
-}
-
-var K512 = pairs(K512HEX);
-var IV512 = pairs(IV512HEX);
-
-function add(a, b) {
-  var lo = a[1] + b[1];
-  var carry = (lo - (lo % 4294967296)) / 4294967296;
-  lo = lo % 4294967296;
-  var hi = (a[0] + b[0] + carry) % 4294967296;
-  return [hi, lo];
-}
-
-function or(a, b) {
-  return [(a[0] | b[0]) >>> 0, (a[1] | b[1]) >>> 0];
-}
-
-function xor(a, b) {
-  return [(a[0] ^ b[0]) >>> 0, (a[1] ^ b[1]) >>> 0];
-}
-
-function rotr(a, n) {
-  var hi = a[0];
-  var lo = a[1];
-  if (n === 32) return [lo, hi];
-  if (n < 32) return [((hi >>> n) | (lo << (32 - n))) >>> 0, ((lo >>> n) | (hi << (32 - n))) >>> 0];
-  var m = n - 32;
-  return [((lo >>> m) | (hi << (32 - m))) >>> 0, ((hi >>> m) | (lo << (32 - m))) >>> 0];
-}
-
-function shr(a, n) {
-  var hi = a[0];
-  var lo = a[1];
-  if (n >= 64) return [0, 0];
-  if (n === 32) return [0, hi];
-  if (n < 32) return [hi >>> n, ((lo >>> n) | (hi << (32 - n))) >>> 0];
-  return [0, hi >>> (n - 32)];
-}
-
-function sigma0(x) {
-  return xor(xor(rotr(x, 1), rotr(x, 8)), shr(x, 7));
-}
-
-function sigma1(x) {
-  return xor(xor(rotr(x, 19), rotr(x, 61)), shr(x, 6));
-}
-
-function bigSigma0(x) {
-  return xor(xor(rotr(x, 28), rotr(x, 34)), rotr(x, 39));
-}
-
-function bigSigma1(x) {
-  return xor(xor(rotr(x, 14), rotr(x, 18)), rotr(x, 41));
-}
-
-function sha512(list) {
-  var msg = list.slice();
-  var bitLenHi = Math.floor((msg.length * 8) / 4294967296);
-  var bitLenLo = (msg.length * 8) % 4294967296;
+var K256 = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+];
+function sha256Words(str) {
+  var msg = [];
+  for (var i = 0; i < str.length; i++) msg.push(str.charCodeAt(i) & 0xff);
+  var len = msg.length;
   msg.push(0x80);
-  while (msg.length % 128 !== 112) msg.push(0);
-  msg.push(
-    0, 0, 0, 0, 0, 0, 0, 0,
-    (bitLenHi >>> 24) & 255, (bitLenHi >>> 16) & 255, (bitLenHi >>> 8) & 255, bitLenHi & 255,
-    (bitLenLo >>> 24) & 255, (bitLenLo >>> 16) & 255, (bitLenLo >>> 8) & 255, bitLenLo & 255
-  );
-
-  var h = IV512.slice();
+  while (msg.length % 64 !== 56) msg.push(0);
+  var bits = len * 8;
+  msg.push(0, 0, 0, 0, (bits >>> 24) & 0xff, (bits >>> 16) & 0xff, (bits >>> 8) & 0xff, bits & 0xff);
+  var h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+  var h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
   var w = [];
-  for (var off = 0; off < msg.length; off += 128) {
+  for (var off = 0; off < msg.length; off += 64) {
     var t;
     for (t = 0; t < 16; t++) {
-      var p = off + t * 8;
-      w[t] = [
-        ((msg[p] << 24) | (msg[p + 1] << 16) | (msg[p + 2] << 8) | msg[p + 3]) >>> 0,
-        ((msg[p + 4] << 24) | (msg[p + 5] << 16) | (msg[p + 6] << 8) | msg[p + 7]) >>> 0
-      ];
+      var p = off + t * 4;
+      w[t] = ((msg[p] << 24) | (msg[p + 1] << 16) | (msg[p + 2] << 8) | msg[p + 3]) >>> 0;
     }
-    for (t = 16; t < 80; t++) {
-      w[t] = add(add(sigma1(w[t - 2]), w[t - 7]), add(sigma0(w[t - 15]), w[t - 16]));
+    for (t = 16; t < 64; t++) {
+      var s0 = ((w[t - 15] >>> 7) | (w[t - 15] << 25)) ^ ((w[t - 15] >>> 18) | (w[t - 15] << 14)) ^ (w[t - 15] >>> 3);
+      var s1 = ((w[t - 2] >>> 17) | (w[t - 2] << 15)) ^ ((w[t - 2] >>> 19) | (w[t - 2] << 13)) ^ (w[t - 2] >>> 10);
+      w[t] = (w[t - 16] + s0 + w[t - 7] + s1) >>> 0;
     }
-    var a = h[0];
-    var b = h[1];
-    var c = h[2];
-    var d = h[3];
-    var e = h[4];
-    var f = h[5];
-    var g = h[6];
-    var hh = h[7];
-    for (t = 0; t < 80; t++) {
-      var ch = xor([e[0] & f[0], e[1] & f[1]], [~e[0] & g[0], ~e[1] & g[1]]);
-      var maj = xor(xor([a[0] & b[0], a[1] & b[1]], [a[0] & c[0], a[1] & c[1]]), [b[0] & c[0], b[1] & c[1]]);
-      var t1 = add(add(add(hh, bigSigma1(e)), add(ch, K512[t])), w[t]);
-      var t2 = add(bigSigma0(a), maj);
-      hh = g;
-      g = f;
-      f = e;
-      e = add(d, t1);
-      d = c;
-      c = b;
-      b = a;
-      a = add(t1, t2);
+    var a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (t = 0; t < 64; t++) {
+      var S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      var ch = (e & f) ^ (~e & g);
+      var t1 = (h + S1 + ch + K256[t] + w[t]) >>> 0;
+      var S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      var maj = (a & b) ^ (a & c) ^ (b & c);
+      var t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0;
+      d = c; c = b; b = a; a = (t1 + t2) >>> 0;
     }
-    h = [add(h[0], a), add(h[1], b), add(h[2], c), add(h[3], d), add(h[4], e), add(h[5], f), add(h[6], g), add(h[7], hh)];
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
   }
-
-  var out = [];
-  for (var i = 0; i < 8; i++) {
-    out.push((h[i][0] >>> 24) & 255, (h[i][0] >>> 16) & 255, (h[i][0] >>> 8) & 255, h[i][0] & 255);
-    out.push((h[i][1] >>> 24) & 255, (h[i][1] >>> 16) & 255, (h[i][1] >>> 8) & 255, h[i][1] & 255);
+  return [h0 >>> 0, h1 >>> 0, h2 >>> 0, h3 >>> 0, h4 >>> 0, h5 >>> 0, h6 >>> 0, h7 >>> 0];
+}
+function sha256Hex(str) {
+  var words = sha256Words(str);
+  var out = "";
+  for (var i = 0; i < words.length; i++) {
+    var h = words[i].toString(16);
+    while (h.length < 8) h = "0" + h;
+    out += h;
   }
   return out;
 }
 
-function hmac512(key, message) {
-  var block = key.length > 128 ? sha512(key) : key;
-  var pad = block.slice();
-  while (pad.length < 128) pad.push(0);
-  var inner = [];
-  var outer = [];
-  for (var i = 0; i < 128; i++) {
-    inner.push(pad[i] ^ 0x36);
-    outer.push(pad[i] ^ 0x5c);
+/** _bcs PoW: sha256(nonce + ":" + i) hex'i zeros tane '0' ile başlamalı. */
+function solvePow(nonce, zeros) {
+  var pre = "";
+  for (var k = 0; k < zeros; k++) pre += "0";
+  if (!pre) return "0";
+  for (var i = 0; i < 2000000; i++) {
+    if (sha256Hex(nonce + ":" + i).indexOf(pre) === 0) return String(i);
   }
-  return sha512(outer.concat(sha512(inner.concat(message))));
-}
-
-/** PBKDF2 with a 32-byte output is a single HMAC block: xor of the first 999 rounds. */
-function pbkdf2(password, salt, rounds, size) {
-  var seed = salt.slice();
-  seed.push(0, 0, 0, 1);
-  var u = hmac512(password, seed);
-  var out = u.slice();
-  for (var i = 1; i < rounds; i++) {
-    u = hmac512(password, u);
-    for (var j = 0; j < size; j++) out[j] ^= u[j];
-  }
-  return out.slice(0, size);
-}
-
-// ------------------------------------------------------------------ AES-256-CBC
-
-function mul(a, b) {
-  var p = 0;
-  for (var i = 0; i < 8; i++) {
-    if (b & 1) p ^= a;
-    var hi = a & 0x80;
-    a = (a << 1) & 0xff;
-    if (hi) a ^= 0x1b;
-    b >>= 1;
-  }
-  return p;
-}
-
-function rotl(b, n) {
-  return ((b << n) | (b >> (8 - n))) & 0xff;
-}
-
-var SBOX = [];
-var ISBOX = [];
-(function () {
-  for (var x = 0; x < 256; x++) {
-    var inv = 0;
-    if (x !== 0) {
-      inv = 1;
-      for (var e = 0; e < 254; e++) inv = mul(inv, x);
-    }
-    var s = inv ^ rotl(inv, 1) ^ rotl(inv, 2) ^ rotl(inv, 3) ^ rotl(inv, 4) ^ 0x63;
-    SBOX[x] = s;
-    ISBOX[s] = x;
-  }
-})();
-
-function expandKey(key) {
-  var w = [];
-  var i;
-  for (i = 0; i < 8; i++) w[i] = [key[4 * i], key[4 * i + 1], key[4 * i + 2], key[4 * i + 3]];
-  var rcon = 1;
-  for (i = 8; i < 60; i++) {
-    var t = w[i - 1].slice();
-    if (i % 8 === 0) {
-      t = [SBOX[t[1]] ^ rcon, SBOX[t[2]], SBOX[t[3]], SBOX[t[0]]];
-      rcon = mul(rcon, 2);
-    } else if (i % 8 === 4) {
-      t = [SBOX[t[0]], SBOX[t[1]], SBOX[t[2]], SBOX[t[3]]];
-    }
-    w[i] = [w[i - 8][0] ^ t[0], w[i - 8][1] ^ t[1], w[i - 8][2] ^ t[2], w[i - 8][3] ^ t[3]];
-  }
-  var rk = [];
-  for (i = 0; i < 60; i++) rk = rk.concat(w[i]);
-  return rk;
-}
-
-function decryptBlock(rk, block) {
-  var s = [];
-  var i, r, c;
-  for (i = 0; i < 16; i++) s[i] = block[i] ^ rk[224 + i];
-  for (var round = 13; round >= 0; round--) {
-    var t = s.slice();
-    for (r = 0; r < 4; r++) for (c = 0; c < 4; c++) s[r + 4 * c] = t[r + 4 * ((c - r + 4) % 4)];
-    for (i = 0; i < 16; i++) s[i] = ISBOX[s[i]];
-    for (i = 0; i < 16; i++) s[i] ^= rk[round * 16 + i];
-    if (!round) break;
-    for (c = 0; c < 4; c++) {
-      var a0 = s[4 * c];
-      var a1 = s[4 * c + 1];
-      var a2 = s[4 * c + 2];
-      var a3 = s[4 * c + 3];
-      s[4 * c] = mul(a0, 14) ^ mul(a1, 11) ^ mul(a2, 13) ^ mul(a3, 9);
-      s[4 * c + 1] = mul(a0, 9) ^ mul(a1, 14) ^ mul(a2, 11) ^ mul(a3, 13);
-      s[4 * c + 2] = mul(a0, 13) ^ mul(a1, 9) ^ mul(a2, 14) ^ mul(a3, 11);
-      s[4 * c + 3] = mul(a0, 11) ^ mul(a1, 13) ^ mul(a2, 9) ^ mul(a3, 14);
-    }
-  }
-  return s;
-}
-
-function decryptCbc(key, iv, data) {
-  var rk = expandKey(key);
-  var out = [];
-  var prev = iv;
-  var i;
-  for (var off = 0; off + 16 <= data.length; off += 16) {
-    var block = data.slice(off, off + 16);
-    var plain = decryptBlock(rk, block);
-    for (i = 0; i < 16; i++) out.push(plain[i] ^ prev[i]);
-    prev = block;
-  }
-  var pad = out[out.length - 1];
-  if (pad > 0 && pad <= 16) out = out.slice(0, out.length - pad);
-  return out;
+  return null;
 }
 
 // ------------------------------------------------------------------ site
 
-/* Nuvio sends TMDB ids from its own rows; Wikidata bridges them to the IMDb id Cinemeta keys on. */
+/* Nuvio yalnız progressive indirir; başlık çözümleme eski akışla aynı. */
 function imdbOf(id, mediaType) {
   if (!/^\d+$/.test(String(id || ""))) return Promise.resolve(String(id || ""));
   var prop = mediaType === "movie" ? "P4947" : "P4983";
@@ -373,113 +205,317 @@ function imdbOf(id, mediaType) {
     });
 }
 
-function titleOf(id, mediaType) {
-  if (/^__alt__:/.test(String(id))) return Promise.resolve(decodeURIComponent(String(id).slice(8)));
+/** Başlık + yıl (ajax-search eşleşmesinde yıl bonusu için). */
+function resolveNameYear(id, mediaType) {
+  var raw = String(id || "");
+  if (/^__alt__:/.test(raw)) return Promise.resolve({ name: decodeURIComponent(raw.slice(8)), year: "" });
   var kind = mediaType === "tv" ? "series" : "movie";
-  return imdbOf(id, mediaType)
-    .then(function (imdb) {
-      if (!imdb) return "";
-      return text("https://v3-cinemeta.strem.io/meta/" + kind + "/" + imdb + ".json");
-    })
-    .then(function (body) {
-      if (!body) return "";
+  var imdbPromise = /^tt\d+$/.test(raw) ? Promise.resolve(raw) : imdbOf(raw, mediaType);
+  return imdbPromise.then(function (imdb) {
+    if (!imdb) return { name: "", year: "" };
+    return text("https://v3-cinemeta.strem.io/meta/" + kind + "/" + imdb + ".json").then(function (body) {
       var meta = JSON.parse(body).meta || {};
-      return String(meta.name || "").trim();
-    })
-    .catch(function () {
-      return "";
+      var year = String(meta.year || meta.releaseDate || meta.firstAired || "").slice(0, 4);
+      return { name: String(meta.name || "").trim(), year: /^\d{4}$/.test(year) ? year : "" };
+    }).catch(function () {
+      return { name: "", year: "" };
     });
-}
-
-function norm(value) {
-  return String(value || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
-/** The service rejects queries shorter than three characters. */
-function search(name) {
-  if (norm(name).length < 3) return Promise.resolve(null);
-  return text(BASE + "/api/mj", {
-    method: "POST",
-    referer: BASE + "/",
-    headers: { "Content-Type": "application/json", Accept: "application/json, text/plain, */*", Origin: BASE },
-    body: JSON.stringify({ action: "searchContent", params: [name] })
-  }).then(function (body) {
-    var rows = [];
-    try {
-      rows = JSON.parse(body).result || [];
-    } catch (e) {}
-    var target = norm(name);
-    var best = null;
-    for (var i = 0; i < rows.length; i++) {
-      var slug = String(rows[i].used_slug || "").replace(/^\//, "");
-      if (!slug) continue;
-      if (norm(rows[i].object_name) === target) return rows[i];
-      if (!best && norm(rows[i].object_name).indexOf(target + " ") === 0) best = rows[i];
-    }
-    return best;
+  }).catch(function () {
+    return { name: "", year: "" };
   });
 }
 
-/** The token lives in the RSC payload, so the regex tolerates `\"` escaping. */
-function encFields(html) {
-  var re = /\\{0,3}"(ciphertext|iv|salt|k)\\{0,3}":\\{0,3}"([^"\\]+)/g;
-  var found = {};
-  var m;
-  while ((m = re.exec(String(html || ""))) !== null) {
-    if (!found[m[1]]) found[m[1]] = [];
-    found[m[1]].push(m[2]);
+function metaOf(html, name) {
+  var m = new RegExp('name="' + name + '" content="([^"]*)"').exec(String(html || ""));
+  return m ? m[1] : "";
+}
+
+function isInterstitial(html) {
+  return String(html || "").indexOf('name="_bc"') >= 0 && String(html || "").indexOf("/_bcs") >= 0;
+}
+
+function hasClearance() {
+  var jar = cookieJar[hostOf(BASE)];
+  return !!(jar && jar._bc_ok);
+}
+
+/** Interstitial HTML'ini çözer: _bcs JS'ini çek, PoW çöz, /_bc_verify'a POST et, sayfayı tekrar çek. */
+function solveInterstitial(html, url) {
+  var start = Date.now();
+  var Bc = metaOf(html, "_bc"), N = metaOf(html, "_bn");
+  var Z = parseInt(metaOf(html, "_bk") || "4", 10);
+  var R = metaOf(html, "_br") || url;
+  if (!Bc || !N) return Promise.resolve(html);
+  return text(BASE + "/_bcs?t=" + encodeURIComponent(Bc), {
+    referer: url,
+    headers: { Accept: "*/*", "Sec-Fetch-Dest": "script", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Site": "same-origin" }
+  }).catch(function () { return ""; }).then(function () {
+    var ans = solvePow(N, Z);
+    if (ans === null) return html;
+    var payload = {
+      b: Bc, a: ans, t: Date.now() - start,
+      m: 4, tc: 0, sc: 2,
+      c: sha256Hex(UA).slice(0, 16),
+      w: "Mozilla|ANGLE (NVIDIA, NVIDIA GeForce GTX 1050 Ti, OpenGL 4.5)|WebGL 1.0".slice(0, 80),
+      au: "18.27463",
+      pl: 5, hw: 8, dp: 1, sw: "1920x1080",
+      tz: -180, tn: "Europe/Istanbul", lg: "tr-TR",
+      wd: 0, ck: 1, pm: "prompt", vs: "visible",
+      r: R
+    };
+    return text(BASE + "/_bc_verify", {
+      method: "POST",
+      referer: url,
+      headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+      body: JSON.stringify(payload)
+    }).then(function (body) {
+      var j = null;
+      try { j = JSON.parse(body); } catch (e) {}
+      if (j && j.ok) {
+        return text(url, { referer: BASE + "/" }).catch(function () { return html; });
+      }
+      return html;
+    }).catch(function () { return html; });
+  });
+}
+
+/**
+ * Oturumda _bc_ok yoksa sahte bir /bolum/ yoluyla clearance alır.
+ * data-cfg'nin geçerli olması için sayfanın clearance sonrası çekilmesi gerekiyor
+ * (doğrudan gelen film/dizi sayfalarındaki cfg doğrulanmamış oturumda reddediliyor).
+ */
+function ensureClearance() {
+  if (hasClearance()) return Promise.resolve(true);
+  var trigger = BASE + "/bolum/dizipal-1-sezon-1-bolum";
+  return text(trigger, { referer: BASE + "/" }).then(function (html) {
+    if (!isInterstitial(html)) return hasClearance();
+    return solveInterstitial(html, trigger).then(function () { return hasClearance(); });
+  }).catch(function () { return hasClearance(); });
+}
+
+function fetchPage(url) {
+  return text(url, { referer: BASE + "/" }).then(function (html) {
+    if (isInterstitial(html)) return solveInterstitial(html, url);
+    if (hasClearance()) return html;
+    return ensureClearance().then(function (ok) {
+      if (!ok) return html;
+      return text(url, { referer: BASE + "/" }).then(function (h2) {
+        return isInterstitial(h2) ? solveInterstitial(h2, url) : h2;
+      }).catch(function () { return html; });
+    });
+  });
+}
+
+/** GET /ajax-search?q= -> [{id,title,year,type("Film"|"Dizi"),url,...}] */
+function searchAjax(name) {
+  if (norm(name).length < 2) return Promise.resolve([]);
+  return text(BASE + "/ajax-search?q=" + encodeURIComponent(name), {
+    referer: BASE + "/",
+    headers: { Accept: "application/json, text/plain, */*", "X-Requested-With": "XMLHttpRequest" }
+  }).then(function (body) {
+    try {
+      var j = JSON.parse(body);
+      return (j && j.results) || [];
+    } catch (e) {
+      return [];
+    }
+  }).catch(function () { return []; });
+}
+
+function pickResult(results, name, mediaType, year) {
+  if (!results || !results.length) return null;
+  var want = mediaType === "tv" ? "Dizi" : "Film";
+  var typed = results.filter(function (r) { return String(r.type || "") === want; });
+  var pool = typed.length ? typed : results;
+  var target = norm(name);
+  var exact = pool.filter(function (r) { return norm(r.title) === target; });
+  var base = exact.length ? exact : pool.filter(function (r) {
+    var t = norm(r.title);
+    return t === target || t.indexOf(target + " ") === 0 || target.indexOf(t + " ") === 0;
+  });
+  if (!base.length) return exact.length ? exact[0] : null;
+  if (year && base.length > 1) {
+    for (var i = 0; i < base.length; i++) {
+      if (String(base[i].year || "") === String(year)) return base[i];
+    }
   }
-  var pass = (found.k || []).sort(function (a, b) {
-    return b.length - a.length;
-  })[0];
-  return {
-    ciphertext: (found.ciphertext || [])[0],
-    iv: (found.iv || [])[0],
-    salt: (found.salt || [])[0],
-    pass: pass
-  };
+  return base[0];
 }
 
-/** PBKDF2-HMAC-SHA512(999) + AES-256-CBC -> player URL (tab/NUL-padded). */
-function decryptEmbed(html, pageUrl) {
-  var f = encFields(html);
-  if (!f.ciphertext || !f.iv || !f.salt || !f.pass) return null;
-  var key = pbkdf2(chars(f.pass), hexBytes(f.salt), 999, 32);
-  var clear = utf8(decryptCbc(key, hexBytes(f.iv), bytes(f.ciphertext)));
-  var url = clear.replace(/^[\t\r\n \u000f]+|[\t\r\n \u000f]+$/g, "");
-  if (url.slice(0, 2) === "//") return "https:" + url;
-  if (/^http:\/\//i.test(url)) return url.replace(/^http/i, "https");
-  return url || null;
+function slugify(name) {
+  var map = { "ç": "c", "ğ": "g", "ı": "i", "ö": "o", "ş": "s", "ü": "u", "â": "a", "î": "i", "û": "u" };
+  return String(name || "").toLowerCase()
+    .replace(/[çğıöşüâîû]/g, function (c) { return map[c] || c; })
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
-/** Series pages link `/bolum/<slug>-<S>x<E>`; the episode page carries its own token. */
-function episodeUrl(html, want, wantEp) {
+/**
+ * ajax-search'in bulamadığı başlıklar için slug tahmini dener
+ * (ör. "The Last of Us": aramada stopword muamelesi görüyor ama /dizi/the-last-of-us var).
+ */
+function probeSlugHit(info, mediaType) {
+  var names = [info.name, String(info.name || "").replace(/^the\s+/i, "")];
+  var seen = {};
+  var queue = [];
+  names.forEach(function (n) {
+    var s = slugify(n);
+    if (s && !seen[s]) { seen[s] = 1; queue.push(s); }
+  });
+  var prefix = mediaType === "tv" ? "/dizi/" : "/film/";
+  function next(i) {
+    if (i >= queue.length) return Promise.resolve(null);
+    var url = BASE + prefix + queue[i];
+    return text(url, { referer: BASE + "/" }).then(function (html) {
+      var title = (String(html).match(/<title>([^<]*)<\/title>/i) || [])[1] || "";
+      var t = norm(title.replace(/izle.*$/i, ""));
+      if (t && (t === norm(info.name) || t.indexOf(norm(info.name)) !== -1 || norm(info.name).indexOf(t) !== -1)) {
+        return { url: url, title: info.name, type: mediaType === "tv" ? "Dizi" : "Film" };
+      }
+      return next(i + 1);
+    }).catch(function () { return next(i + 1); });
+  }
+  return next(0);
+}
+
+/** Dizi sayfasındaki /bolum/<slug>-<S>-sezon-<E>-bolum linki. */
+function findEpisodeLink(html, season, ep) {
+  var exact = "-" + season + "-sezon-" + ep + "-bolum";
   var links = [];
   var re = /href="([^"]*\/bolum\/[^"]+)"/g;
   var m;
   while ((m = re.exec(String(html || ""))) !== null) links.push(m[1]);
-  var exact = "-" + want + "x" + wantEp;
-  var fallback = null;
   for (var i = 0; i < links.length; i++) {
     var slug = links[i].replace(/[?#].*$/, "");
-    if (slug.slice(-(exact.length + 1)) === exact + "/") return slug;
-    if (slug.indexOf(exact) !== -1) return slug;
+    if (slug.slice(-exact.length) === exact || slug.slice(-(exact.length + 1)) === exact + "/") return slug;
+  }
+  for (var j = 0; j < links.length; j++) {
+    if (links[j].indexOf(exact) !== -1) return links[j];
   }
   return null;
 }
 
-function abs(base, href) {
-  if (/^https?:/i.test(href)) return href;
-  if (href.slice(0, 2) === "//") return "https:" + href;
-  if (href.charAt(0) === "/") {
-    var root = origin(base);
-    return root ? root + href : href;
+// ------------------------------------------------------------------ embed çözme
+
+function parseJsString(s, i) {
+  var out = "";
+  var j = i + 1;
+  while (j < s.length) {
+    var c = s.charAt(j);
+    if (c === "\\") {
+      var n = s.charAt(++j);
+      if (n === "n") out += "\n";
+      else if (n === "r") out += "\r";
+      else if (n === "t") out += "\t";
+      else if (n === "x") { out += String.fromCharCode(parseInt(s.substr(j + 1, 2), 16)); j += 2; }
+      else if (n === "u") { out += String.fromCharCode(parseInt(s.substr(j + 1, 4), 16)); j += 4; }
+      else out += n;
+      j++;
+      continue;
+    }
+    if (c === "'") break;
+    out += c;
+    j++;
   }
-  return base.replace(/[^/]*$/, "") + href;
+  return { value: out, end: j + 1 };
 }
+
+/** Dean Edwards packer (imagestoo/fireplayer) -> açılmış JS, yoksa "". */
+function unpackPacked(html) {
+  try {
+    var s = String(html || "");
+    var start = s.indexOf("eval(function(p,a,c,k,e,d)");
+    if (start < 0) return "";
+    var callIdx = s.indexOf("}('", start);
+    if (callIdx < 0) return "";
+    var pRes = parseJsString(s, callIdx + 2);
+    var m = s.slice(pRes.end).match(/^,(\d+),(\d+),/);
+    if (!m) return "";
+    var radix = parseInt(m[1], 10), count = parseInt(m[2], 10);
+    var dRes = parseJsString(s, pRes.end + m[0].length);
+    var dict = dRes.value.split("|");
+    var enc = function (c) {
+      return (c < radix ? "" : enc(parseInt(c / radix, 10))) +
+        ((c = c % radix) > 35 ? String.fromCharCode(c + 29) : c.toString(36));
+    };
+    var out = pRes.value;
+    for (var ci = count - 1; ci >= 0; ci--) {
+      if (dict[ci]) out = out.replace(new RegExp("\\b" + enc(ci) + "\\b", "g"), dict[ci]);
+    }
+    return out;
+  } catch (e) {
+    return "";
+  }
+}
+
+var SUB_LANG = { tur: "Turkish", tr: "Turkish", eng: "English", en: "English", ara: "Arabic", ar: "Arabic", rus: "Russian", ru: "Russian", fre: "French", fr: "French", ger: "German", de: "German", spa: "Spanish", es: "Spanish", ita: "Italian", it: "Italian", por: "Portuguese", pt: "Portuguese", hin: "Hindi", hi: "Hindi", jpn: "Japanese", ja: "Japanese", kor: "Korean", ko: "Korean" };
+function subFromFile(file) {
+  var m = /_([a-z]{2,3})\.(vtt|srt|ass)(\?|#|$)/i.exec(String(file || ""));
+  var lang = m ? (SUB_LANG[m[1].toLowerCase()] || m[1]) : "Unknown";
+  return { url: file, language: lang, name: lang };
+}
+
+function extractTracks(html) {
+  var out = [];
+  var re = /\{[^{}]*file\s*:\s*"([^"]+\.(?:vtt|srt|ass)[^"]*)"[^{}]*\}/gi;
+  var m;
+  while ((m = re.exec(String(html || ""))) !== null) {
+    var obj = m[0];
+    var label = (obj.match(/label\s*:\s*"([^"]+)"/) || [])[1] || "";
+    var sub = subFromFile(m[1]);
+    if (label) { sub.language = label; sub.name = label; }
+    out.push(sub);
+  }
+  return out;
+}
+
+/**
+ * Embed sayfasından gerçek stream URL'si çözer.
+ * 1) Packed FirePlayer: unpack -> FirePlayer(ID) -> POST /player/index.php?do=getVideo -> securedLink
+ * 2) Düz jwplayer/xupload: file:"...m3u8|mp4"
+ */
+function resolveEmbed(embedUrl, pageUrl) {
+  return text(embedUrl, {
+    referer: pageUrl,
+    headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" }
+  }).then(function (html) {
+    var unpacked = unpackPacked(html);
+    if (unpacked) {
+      var fm = unpacked.match(/FirePlayer\("([^"]+)"/);
+      if (fm) {
+        var eo = origin(embedUrl);
+        var body = "hash=" + encodeURIComponent(fm[1]) + "&r=" + encodeURIComponent(pageUrl);
+        return text(eo + "/player/index.php?data=" + encodeURIComponent(fm[1]) + "&do=getVideo", {
+          method: "POST",
+          referer: embedUrl,
+          headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8", "X-Requested-With": "XMLHttpRequest", Origin: eo },
+          body: body
+        }).then(function (resp) {
+          var j = null;
+          try { j = JSON.parse(resp); } catch (e) {}
+          var u = j && (j.securedLink || j.videoSource) || "";
+          if (u && /^https?:/.test(u)) return { url: u, subs: extractTracks(unpacked) };
+          return null;
+        }).catch(function () { return null; });
+      }
+    }
+    var files = [];
+    var re = /file\s*:\s*"([^"]+)"/g;
+    var m;
+    while ((m = re.exec(html)) !== null) files.push(m[1]);
+    var video = null;
+    for (var i = 0; i < files.length && !video; i++) if (/\.m3u8(\?|#|$)/i.test(files[i])) video = files[i];
+    for (var j2 = 0; j2 < files.length && !video; j2++) if (/\.mp4(\?|#|$)/i.test(files[j2])) video = files[j2];
+    if (!video) {
+      var gm = html.match(/https?:\/\/[^\s"'\\]+\.m3u8[^\s"'\\]*/);
+      if (gm) video = gm[0];
+    }
+    if (!video) return null;
+    return { url: video, subs: extractTracks(html) };
+  }).catch(function () { return null; });
+}
+
+// ------------------------------------------------------------------ HLS master
 
 /** Cinema-aspect masters still read as their ladder rung, so label by width first. */
 function label(width, height) {
@@ -508,228 +544,145 @@ function variants(master, playlist) {
   return list;
 }
 
-var K256 = [
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
-];
-function sha256Words(str) {
-  var msg = [];
-  for (var i = 0; i < str.length; i++) msg.push(str.charCodeAt(i) & 0xff);
-  var len = msg.length;
-  msg.push(0x80);
-  while (msg.length % 64 !== 56) msg.push(0);
-  var bits = len * 8;
-  msg.push(0, 0, 0, 0, (bits >>> 24) & 0xff, (bits >>> 16) & 0xff, (bits >>> 8) & 0xff, bits & 0xff);
-  var h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
-  var h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
-  var w = [];
-  for (var off = 0; off < msg.length; off += 64) {
-    for (var j = 0; j < 16; j++) w[j] = (msg[off + 4 * j] << 24) | (msg[off + 4 * j + 1] << 16) | (msg[off + 4 * j + 2] << 8) | msg[off + 4 * j + 3];
-    for (var t = 16; t < 64; t++) {
-      var x = w[t - 15], y = w[t - 2];
-      var s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
-      var s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
-      w[t] = (w[t - 16] + s0 + w[t - 7] + s1) | 0;
-    }
-    var a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
-    for (var r = 0; r < 64; r++) {
-      var S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
-      var ch = (e & f) ^ (~e & g);
-      var t1 = (h + S1 + ch + K256[r] + w[r]) | 0;
-      var S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
-      var maj = (a & b) ^ (a & c) ^ (b & c);
-      var t2 = (S0 + maj) | 0;
-      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
-    }
-    h0 = (h0 + a) | 0; h1 = (h1 + b) | 0; h2 = (h2 + c) | 0; h3 = (h3 + d) | 0;
-    h4 = (h4 + e) | 0; h5 = (h5 + f) | 0; h6 = (h6 + g) | 0; h7 = (h7 + h) | 0;
+function maxLabel(playlist) {
+  var best = null;
+  var re = /RESOLUTION=(\d+)x(\d+)/g;
+  var m;
+  while ((m = re.exec(String(playlist || ""))) !== null) {
+    var w = parseInt(m[1], 10), h = parseInt(m[2], 10);
+    if (!best || w > best.w) best = { w: w, h: h };
   }
-  return [h0 >>> 0, h1 >>> 0, h2 >>> 0, h3 >>> 0, h4 >>> 0, h5 >>> 0, h6 >>> 0, h7 >>> 0];
-}
-function pichiveSign(html, url) {
-  var u = String(url || "");
-  if ((u.indexOf("/nm.php") === -1 && u.indexOf("/nsub.php") === -1) || u.indexOf("&p=") !== -1) return u;
-  var gm = /"gate"\s*:\s*\{\s*"n"\s*:\s*"([^"]+)"(?:\s*,\s*"b"\s*:\s*(\d+))?/.exec(String(html || ""));
-  if (!gm) return u;
-  var n = gm[1], bits = parseInt(gm[2], 10) || 12;
-  var fn = /window\.NP_GATE\s*=\s*function\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*\{([\s\S]*?)\};/.exec(String(html || ""));
-  if (!fn) {
-    for (var i = 0; i < 5000000; i++) if ((sha256Words(n + ":" + i)[0] >>> (32 - bits)) === 0) return u + "&p=" + i;
-    return u;
-  }
-  var nVar = fn[1], body = fn[3];
-  var cm = /var\s+(\w+)\s*=\s*String\.fromCharCode\(([\d,\s]+)\)/.exec(body);
-  var nm = /var\s+(\w+)\s*=\s*(?:\w+\.toString\((\d*)\)|String\(\w+\))/.exec(body);
-  var im = /\(\s*\w+\(([^)]+)\)\[(\d+)\]\s*(>>>|&)\s*(\d+)\s*\)\s*===?\s*0/.exec(body);
-  if (!cm || !nm || !im) return u;
-  var saltVar = cm[1], salt = cm[2].split(",").map(function (x) { return String.fromCharCode(parseInt(x.trim(), 10)); }).join("");
-  var nonceVar = nm[1], radix = parseInt(nm[2], 10) || 10, parts = im[1].split("+").map(function (s) { return s.trim(); });
-  var wordIdx = parseInt(im[2], 10) || 0, op = im[3], rhs = parseInt(im[4], 10) >>> 0;
-  for (var k = 0; k < 5000000; k++) {
-    var nonce = k.toString(radix), msg = "";
-    for (var p = 0; p < parts.length; p++) {
-      var tok = parts[p];
-      if (tok === nVar) msg += n;
-      else if (tok === saltVar) msg += salt;
-      else if (tok === nonceVar) msg += nonce;
-      else msg += tok.replace(/^["']|["']$/g, "");
-    }
-    var w = sha256Words(msg)[wordIdx] >>> 0;
-    if ((op === ">>>" ? (w >>> rhs) : ((w & rhs) >>> 0)) === 0) return u + "&p=" + nonce;
-  }
-  return u;
+  return best ? label(best.w, best.h) : "1080p";
 }
 
-function plain(master) {
-  var root = (origin(master) || "") + "/";
-  return fetch(master, { headers: { "User-Agent": UA, Accept: "*/*", Referer: root } })
-    .then(function (r) {
-      return r.ok ? r.text() : "";
-    })
-    .then(function (body) {
-      var rows = body.indexOf("#EXTM3U") === 0 ? variants(master, body) : [];
-      return rows.length ? rows : [{ url: master, quality: "1080p" }];
-    })
-    .catch(function () {
-      return [{ url: master, quality: "1080p" }];
-    });
-}
-
-/** `window.NP_CONFIG = {...}` body (brace counted, strings skipped). */
-function objectAt(html, from) {
-  var depth = 0;
-  var inString = false;
-  var escaped = false;
-  for (var i = from; i < html.length; i++) {
-    var ch = html.charAt(i);
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
+/** Master playlist'i çekip satırlara böler; çok sesli master tek satır (max kalite etiketi) döner. */
+function masterRows(url, headers) {
+  return text(url, { headers: headers }).then(function (body) {
+    if (body.indexOf("#EXTM3U") !== 0) return [{ url: url, quality: "1080p" }];
+    if (body.indexOf("#EXT-X-STREAM-INF") >= 0) {
+      var rows = variants(url, body);
+      if (rows.length) return rows;
+      return [{ url: url, quality: maxLabel(body) }];
     }
-    if (ch === '"') inString = true;
-    else if (ch === "{") depth++;
-    else if (ch === "}") {
-      depth--;
-      if (!depth) return html.slice(from, i + 1);
-    }
-  }
-  return null;
-}
-
-/** dplayer82 player page -> master playlist URLs. */
-function masters(playerUrl) {
-  return text(playerUrl, { referer: BASE + "/" }).then(function (html) {
-    var out = [];
-    var at = html.indexOf("NP_CONFIG");
-    if (at >= 0) {
-      var open = html.indexOf("{", at);
-      var config = open >= 0 ? objectAt(html, open) : null;
-      var parsed = null;
-      if (config) {
-        try {
-          parsed = JSON.parse(config);
-        } catch (e) {}
-      }
-      var sources = (parsed && parsed.sources) || [];
-      for (var i = 0; i < sources.length; i++) {
-        if (sources[i] && /^http/.test(sources[i].master || "")) out.push(pichiveSign(html, sources[i].master));
-      }
-      if (out.length) return out;
-    }
-    // Legacy player: openPlayer('<token>') -> source2.php -> playlist[].sources[].file.
-    var token = first(/openPlayer\s*\(\s*['"]([^'"]+)/, html);
-    if (!token) return out;
-    return text(origin(playerUrl) + "/source2.php?v=" + encodeURIComponent(token), {
-      referer: playerUrl,
-      headers: { "X-Requested-With": "XMLHttpRequest" }
-    }).then(function (body) {
-      var json = null;
-      try {
-        json = JSON.parse(body);
-      } catch (e) {}
-      var list = (json && json.playlist) || [];
-      for (var i = 0; i < list.length; i++) {
-        var files = list[i].sources || [];
-        for (var j = 0; j < files.length; j++) {
-          var file = files[j].file;
-          if (!file || !/^http/.test(file)) continue;
-          out.push(String(file).replace("m.php", "master.m3u8"));
-        }
-      }
-      return out;
-    });
+    return [{ url: url, quality: "1080p" }];
+  }).catch(function () {
+    return [{ url: url, quality: "1080p" }];
   });
 }
 
 function getStreams(tmdbId, mediaType, season, episode) {
+  var mt = mediaType === "series" ? "tv" : (mediaType === "tv" ? "tv" : "movie");
   var want = parseInt(season, 10) || 1;
   var wantEp = parseInt(episode, 10) || 1;
   var pageUrl = null;
-  var slot = null;
+  var embedUrlForHeaders = null;
+  var subs = [];
 
-  return titleOf(tmdbId, mediaType)
-    .then(function (name) {
-      if (!name) return null;
-      return search(name);
-    })
-    .then(function (hit) {
-      if (!hit) return null;
-      slot = hit;
-      pageUrl = BASE + "/" + String(hit.used_slug).replace(/^\//, "");
-      return text(pageUrl, { referer: BASE + "/" });
-    })
-    .then(function (html) {
-      if (!html) return null;
-      if (String(slot.used_type).toLowerCase() === "series") {
-        var target = episodeUrl(html, want, wantEp);
-        if (!target) return null;
-        pageUrl = abs(BASE, target);
-        return text(pageUrl, { referer: BASE + "/" });
-      }
-      return html;
-    })
-    .then(function (html) {
-      if (!html) return [];
-      var player = decryptEmbed(html, pageUrl);
-      if (!player) return [];
-      return masters(player).then(function (urls) {
-        var jobs = [];
-        for (var i = 0; i < urls.length; i++) jobs.push(plain(urls[i]));
-        return Promise.all(jobs).then(function (lists) {
-          var rows = [];
-          for (var j = 0; j < lists.length; j++) {
-            for (var k = 0; k < lists[j].length; k++) rows.push({ url: lists[j][k].url, quality: lists[j][k].quality, player: player });
-          }
-          return rows;
-        });
+  function tryConfig(html) {
+    var cfg = (String(html || "").match(/data-cfg="([^"]+)"/) || [])[1];
+    if (!cfg) return Promise.resolve(null);
+    return text(BASE + "/ajax-player-config", {
+      method: "POST",
+      referer: pageUrl,
+      headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+      body: "cfg=" + encodeURIComponent(cfg)
+    }).then(function (body) {
+      var j = null;
+      try { j = JSON.parse(body); } catch (e) {}
+      return (j && j.success && j.config) || null;
+    }).catch(function () { return null; });
+  }
+
+  return resolveNameYear(tmdbId, mt).then(function (info) {
+    if (!info || !info.name) return null;
+    return searchAjax(info.name).then(function (results) {
+      var hit = pickResult(results, info.name, mt, info.year);
+      if (hit) return hit;
+      // "The Matrix" / "The Last of Us" gibi: artikel düşürülmüş başlıkla tekrar
+      var stripped = info.name.replace(/^the\s+/i, "");
+      var chain = stripped !== info.name
+        ? searchAjax(stripped).then(function (r2) { return pickResult(r2, stripped, mt, info.year); })
+        : Promise.resolve(null);
+      return chain.then(function (h2) {
+        return h2 || probeSlugHit(info, mt);
       });
-    })
-    .then(function (rows) {
-      var out = [];
-      var seen = {};
-      for (var i = 0; i < (rows || []).length; i++) {
-        var row = rows[i];
-        if (!row || seen[row.url]) continue;
-        seen[row.url] = 1;
-        out.push({
-          name: "DiziPal",
-          title: "DiziPal - " + row.quality + " [HLS]",
-          url: hlsNoDownload(row.url),
-          quality: row.quality,
-          headers: { "User-Agent": UA, Referer: (origin(row.player) || "") + "/" }
-        });
+    }).then(function (hit) {
+      if (!hit) return null;
+      pageUrl = /^https?:/.test(hit.url || "") ? hit.url : abs(BASE + "/", hit.url || "");
+      if (mt !== "tv") {
+        return fetchPage(pageUrl);
       }
-      return out;
-    })
-    .catch(function (e) {
+      // Dizi: bölüm linkini sayfadan bul, yoksa deterministik kur
+      return fetchPage(pageUrl).then(function (seriesHtml) {
+        var link = findEpisodeLink(seriesHtml, want, wantEp);
+        if (link) {
+          pageUrl = abs(BASE, link);
+        } else {
+          var slug = String(pageUrl).replace(/\/+$/, "").split("/").pop();
+          pageUrl = BASE + "/bolum/" + slug + "-" + want + "-sezon-" + wantEp + "-bolum";
+        }
+        return fetchPage(pageUrl);
+      });
+    }).then(function (html) {
+      if (!html) return [];
+      return tryConfig(html).then(function (config) {
+        if (config) return config;
+        // cfg reddedildiyse sayfayı taze çekip bir kez daha dene
+        return fetchPage(pageUrl).then(tryConfig);
+      });
+    }).then(function (config) {
+      if (!config || !config.v) return [];
+      var v = String(config.v);
+      var t = String(config.t || "embed");
+      var direct = null;
+      if ((t === "m3u8" || t === "mp4") && /^https?:/.test(v)) {
+        direct = { url: v, subs: [] };
+        embedUrlForHeaders = pageUrl;
+      } else {
+        var embedUrl = v;
+        if (v.indexOf("<iframe") >= 0) {
+          embedUrl = (v.match(/src="([^"]+)"/) || [])[1] || "";
+        }
+        if (embedUrl.slice(0, 2) === "//") embedUrl = "https:" + embedUrl;
+        if (!/^https?:/.test(embedUrl)) return [];
+        embedUrlForHeaders = embedUrl;
+        return resolveEmbed(embedUrl, pageUrl);
+      }
+      return direct;
+    }).then(function (resolved) {
+      if (!resolved || !resolved.url) return [];
+      subs = resolved.subs || [];
+      var eo = origin(embedUrlForHeaders || resolved.url) || origin(resolved.url);
+      var streamHeaders = {
+        "User-Agent": UA,
+        Referer: embedUrlForHeaders || (eo + "/"),
+        Origin: eo || BASE,
+        Accept: "*/*",
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "same-origin"
+      };
+      return masterRows(resolved.url, streamHeaders).then(function (rows) {
+        var out = [];
+        var seen = {};
+        for (var i = 0; i < rows.length; i++) {
+          var row = rows[i];
+          if (!row || seen[row.url]) continue;
+          seen[row.url] = 1;
+          var isM3u8 = /\.m3u8(\?|#|$)/i.test(row.url);
+          out.push({
+            name: "DiziPal",
+            title: "DiziPal - " + row.quality + " [HLS]",
+            url: isM3u8 ? hlsNoDownload(row.url) : row.url,
+            quality: row.quality,
+            headers: streamHeaders,
+            ...(subs.length && { subtitles: subs })
+          });
+        }
+        return out;
+      });
+    });
+  }).catch(function (e) {
       console.log("[bb-nuvio][dizipal] " + (e && e.message));
       return [];
     });
