@@ -125,7 +125,7 @@
     {
       "id": "yabancidizi",
       "name": "YabancıDizi",
-      "version": "1.8.40",
+      "version": "1.8.50",
       "description": "YabanciDizi arsivi (yabancidizi.news); TMDB baslik eslesmesi, VidMoly 1080p HLS, TR dublaj/altyazi etiketleri. Anthology kaynakli ES5 portu.",
       "filename": "providers/yabancidizi.js",
       "supportedTypes": [
