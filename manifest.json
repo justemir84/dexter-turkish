@@ -6,7 +6,7 @@
     {
       "id": "sinemacc",
       "name": "Sinema.cc",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "description": "sinemacc.com film saglayicisi. TMDB baslik + yil eslesmesi, dublaj/altyazi etiketleri, HLS kalite ve PMT/SPS'ten kodek okuma.",
       "filename": "providers/sinemacc.js",
       "supportedTypes": [
