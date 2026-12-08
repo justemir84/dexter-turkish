@@ -855,7 +855,9 @@
     }
 
     var tags = [];
-    if (isDub) tags.push("TR Dublaj");
+    if (isDub && info._videoOnly) tags.push("TR Dublaj (ses oynatılamıyor)");
+    else if (isDub) tags.push("TR Dublaj");
+    else if (info._videoOnly) tags.push("Sessiz (ayrı ses oynatılamıyor)");
     if (subLangs.length) tags.push("Alt: " + subLangs.join("/"));
     if (audioLangs.length) tags.push("Ses: " + audioLangs.join("/"));
     if (codecTag) tags.push(codecTag);
@@ -881,6 +883,7 @@
       headers: streamHeaders,
       subtitles: subs,
       _dub: isDub,
+      _audioPlayable: !info._videoOnly,
       _sub: subLangs.length > 0,
       _audioLangs: audioLangs,
       _captionLangs: subLangs,
@@ -904,21 +907,37 @@
       var master = parseMaster(txt, bridge.manifestUrl);
       if (!master.variants.length) return [];
 
-      // En yuksek kaliteyi sec; Nuvio tek oynatabilir URL bekliyor.
-      var v = null, bestBw = -1;
-      for (var j = 0; j < master.variants.length; j++) {
-        var bw = parseInt(master.variants[j].BANDWIDTH || master.variants[j].BW || "0", 10) || 0;
-        if (bw > bestBw) { bestBw = bw; v = master.variants[j]; }
+      // Rendisyonlu master'larda varyant tek basina sessizdir (ses ayri
+      // rendisyonda); PMT'de ses akisi olan mux'lu varyant varsa onu sec.
+      // X-Sp proof tek kullanimlik oldugu icin her probe taze proof'la yapilir.
+      var sorted = master.variants.slice().sort(function (a2, b2) {
+        return (parseInt(b2.BANDWIDTH || b2.BW || "0", 10) || 0) -
+          (parseInt(a2.BANDWIDTH || a2.BW || "0", 10) || 0);
+      });
+      var hasRend = master.audio.length > 0;
+      var probes = sorted.slice(0, hasRend ? 3 : 1);
+      function prepVariant(vv) {
+        vv.height = (vv.RESOLUTION.match(/\d+x(\d+)/i) || [])[1] || "";
+        vv.bandwidth = vv.BANDWIDTH || vv.BW || "";
+        vv.codecs = vv.CODECS || "";
+        return vv;
       }
-      if (!v) v = master.variants[0];
-      v.height = (v.RESOLUTION.match(/\d+x(\d+)/i) || [])[1] || "";
-      v.bandwidth = v.BANDWIDTH || v.BW || "";
-      v.codecs = v.CODECS || "";
-
-      var codecProof = bridge.sp ? makeXSp(bridge.sp, bridge.spT, bridge.capturedAt) : "";
-      var codecHeaders = { "User-Agent": UA, "Referer": bridge.bridgeUrl || bridge.manifestUrl };
-      if (codecProof) codecHeaders["X-Sp"] = codecProof;
-      return probeCodec(v.url, codecHeaders).then(function (codec) {
+      function probeNext(idx, fallback) {
+        if (idx >= probes.length) return Promise.resolve(fallback);
+        var cand = prepVariant(probes[idx]);
+        var pf = bridge.sp ? makeXSp(bridge.sp, bridge.spT, bridge.capturedAt, 0) : "";
+        var hdrs = { "User-Agent": UA, "Referer": bridge.bridgeUrl || bridge.manifestUrl };
+        if (pf) hdrs["X-Sp"] = pf;
+        return probeCodec(cand.url, hdrs).then(function (codec) {
+          var entry = { v: cand, codec: codec };
+          if (!hasRend || (codec && codec.audio)) return entry;
+          return probeNext(idx + 1, fallback || entry);
+        });
+      }
+      return probeNext(0, null).then(function (entry) {
+        if (!entry) return [];
+        var v = entry.v;
+        var codec = entry.codec;
         var srcPart = String((source && source.part) || "");
         var sourceDub = /dublaj/i.test(srcPart) ||
           (/turkce/i.test(srcPart) && !/altyazi|altsub|sub/i.test(srcPart));
@@ -929,7 +948,8 @@
           dub: page.dub || sourceDub,
           originalLanguage: info.originalLanguage || "",
           episodeLabel: page.label || "",
-          bridgeUrl: bridge.bridgeUrl || bridge.manifestUrl
+          bridgeUrl: bridge.bridgeUrl || bridge.manifestUrl,
+          _videoOnly: hasRend && !(codec && codec.audio)
         };
         return [buildStream(v, streamInfo, master, codec, bridge.subs, source, streamProof)];
       });
