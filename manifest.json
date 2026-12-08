@@ -1,6 +1,6 @@
 {
   "name": "Justelemir TR",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix ve HDFilmDelisi; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
   "scrapers": [
     {
@@ -26,7 +26,7 @@
     {
       "id": "setfilmizle",
       "name": "SetFilmizle",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "description": "setfilmizle.ltd film/dizi saglayicisi. admin-ajax -> setplay -> fastplay HLS zinciri, TR/ENG ses ve VTT altyazi, PMT/SPS'ten kodek okuma.",
       "filename": "providers/setfilmizle.js",
       "supportedTypes": [
