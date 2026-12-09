@@ -1,6 +1,6 @@
 {
   "name": "Justelemir TR",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi ve SezonlukDizi; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
   "scrapers": [
     {
@@ -255,7 +255,7 @@
     {
       "id": "sezonlukdizi",
       "name": "SezonlukDizi",
-      "version": "1.0.0",
+      "version": "1.3.0",
       "description": "sezonlukdizi.cc dizi saglayicisi. TMDB baslik + yil dogrulamali arama eslesmesi, TR altyazi/dublaj Filemoon HLS kaynaklari (ECDSA attest + PoW + AES-GCM playback cozum zinciri).",
       "filename": "providers/sezonlukdizi.js",
       "supportedTypes": [
