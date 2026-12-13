@@ -1,7 +1,7 @@
 {
   "name": "Justelemir TR",
-  "version": "1.2.9",
-  "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi ve SezonlukDizi; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
+  "version": "1.2.10",
+  "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi, SezonlukDizi, LiderFilm, FilmModu, KultFilmler ve DiziBoxIzle; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
   "scrapers": [
     {
       "id": "sinemacc",
@@ -271,6 +271,88 @@
         "en"
       ],
       "logo": "https://www.google.com/s2/favicons?domain=sezonlukdizi.cc&sz=128"
+    },
+    {
+      "id": "liderfilmizle",
+      "name": "LiderFilm",
+      "version": "1.0.0",
+      "description": "liderfilmizle.vip film/dizi saglayicisi. api/search.php -> window._vs base64 kaynaklari; VOD stream.php ve embed- CFG.src HLS zinciri, VTT altyazi.",
+      "filename": "providers/liderfilmizle.js",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "tr",
+        "en"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=liderfilmizle.vip&sz=128"
+    },
+    {
+      "id": "filmmodu",
+      "name": "FilmModu",
+      "version": "1.0.0",
+      "description": "filmmodu.one film saglayicisi (yedek: filmmodu.live + Pilavyer). /film-ara -> alternates kaynaklari get-source zinciri, segment canlilik dogrulamali.",
+      "filename": "providers/filmmodu.js",
+      "supportedTypes": [
+        "movie"
+      ],
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "tr",
+        "en"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=filmmodu.one&sz=128"
+    },
+    {
+      "id": "kultfilmler",
+      "name": "KultFilmler",
+      "version": "1.0.0",
+      "description": "kultfilmler.net film arsivi. Vidpapi securedLink ve VidMoly HLS kaynaklari, Turkce dublaj/altyazi etiketleri.",
+      "filename": "providers/kultfilmler.js",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "tr",
+        "en"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=kultfilmler.net&sz=128"
+    },
+    {
+      "id": "diziboxizle",
+      "name": "DiziBoxIzle",
+      "version": "1.0.0",
+      "description": "diziboxizle.com yabanci dizi saglayicisi. WP/HTML arama, bolum sayfasi VidMoly master ve Ok.ru MP4/HLS kaynaklari.",
+      "filename": "providers/diziboxizle.js",
+      "supportedTypes": [
+        "tv"
+      ],
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "tr"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=diziboxizle.com&sz=128"
     }
   ]
 }
