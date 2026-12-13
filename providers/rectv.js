@@ -1,4 +1,4 @@
-// @provider {"id":"rectv", "name":"RecTV", "types":["movie", "tv"], "domain":"a.psrectv80.xyz", "formats":["m3u8"], "sample":"tt0903747:tv:1:1", "description":"RecTV imzalı resmî API film ve dizi kataloğu (attest/nonce + HMAC-SHA256; arama ve sezon/bölüm uçları, token'lı m3u8).", "verified":true, "version":"1.0.8"}
+// @provider {"id":"rectv", "name":"RecTV", "types":["movie", "tv"], "domain":"a.psrectv80.xyz", "formats":["m3u8"], "sample":"tt0903747:tv:1:1", "description":"RecTV imzalı resmî API film ve dizi kataloğu (attest/nonce + HMAC-SHA256; arama ve sezon/bölüm uçları, token'lı m3u8).", "verified":true, "version":"1.0.9"}
 var CFG = {
   id: "rectv",
   name: "RecTV",
@@ -153,12 +153,17 @@ function normTitle(s) {
     .trim();
 }
 
+function stripThe(s) {
+  return String(s || "").replace(/^the /, "");
+}
+
 function titleMatches(itemTitle, needle) {
   var raw = String(itemTitle || "");
-  if (normTitle(raw) === needle) return true;
+  var want = stripThe(needle);
+  if (stripThe(normTitle(raw)) === want) return true;
   var parts = raw.split(/\s+-\s+/);
   for (var i = 0; i < parts.length; i++) {
-    if (normTitle(parts[i]) === needle) return true;
+    if (stripThe(normTitle(parts[i])) === want) return true;
   }
   return false;
 }
@@ -256,8 +261,17 @@ function getStreams(id, mediaType, season, episode) {
 
   function movieStreams(item) {
     var out = [];
-    emitSources(item.sources, item.title, item.label, out, {});
-    return out;
+    if (item.sources && item.sources.length) {
+      emitSources(item.sources, item.title, item.label, out, {});
+      return out;
+    }
+    // Arama/tarama posterleri "sources":[] ile gelir; kaynaklar detay ucunda:
+    // /api/movie/by/<id>/... (canlida dogrulandi; dizi tarafi sezon ucunu kullanir).
+    return signedJson("/api/movie/by/" + item.id + "/" + CFG.k1 + "/" + CFG.k2 + "/").then(function (detail) {
+      var srcs = (detail && detail.sources) || [];
+      emitSources(srcs, (detail && detail.title) || item.title, (detail && detail.label) || item.label, out, {});
+      return out;
+    });
   }
 
   function serieStreams(item, sNum, eNum) {
