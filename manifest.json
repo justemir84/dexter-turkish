@@ -1,6 +1,6 @@
 {
   "name": "Justelemir TR",
-  "version": "1.2.8",
+  "version": "1.2.9",
   "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi ve SezonlukDizi; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
   "scrapers": [
     {
@@ -105,7 +105,7 @@
     {
       "id": "rectv",
       "name": "RecTV",
-      "version": "1.0.8",
+      "version": "1.0.9",
       "description": "RecTV imzali resmi API film ve dizi katalogu (attest/nonce + HMAC-SHA256; arama ve sezon/bolum uclari, token'li m3u8).",
       "filename": "providers/rectv.js",
       "supportedTypes": [
