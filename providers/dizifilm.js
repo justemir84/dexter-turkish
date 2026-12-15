@@ -4,7 +4,9 @@
  * Flow:
  *   TMDB id -> TMDB basligi (tr) + alternatif basliklar + yil
  *   -> Dizifilm /api/search?q=  (film ve dizi sonuclari)
- *   -> /dizi/{slug}/sezon-{s}/bolum-{e}  (bolum sayfasi, server-rendered JSON icinde embed_player_url_1)
+ *   -> /dizi/{slug}/sezon-{s}/bolum-{e}  (bolum sayfasi JSON'undaki bolum
+ *      nesnesinden dogru embed secilir: TMDB bolum adi+tarihi > tmdb_episode_id
+ *      > site sezon/bolum numarasi; sayfadaki ilk embed sezonun 1. bolumudur)
  *   -> vidmixi.com/embed/{id} veya dosyaload.com/embed/{id}  (JW Player sifreli yapilandirmesi)
  *   -> AES-256-CBC + EVP_BytesToKey (MD5) ile video_location cozulur (master.m3u8)
  *   -> video_location  (master HLS playlist, calisir)
@@ -179,6 +181,181 @@
     // embed_player_url_2/3 veya "parts" icindeki ilk gecerli embed
     var any = re.exec(text);
     return any ? any[0] : null;
+  }
+
+  function embedsInWindow(win) {
+    var out = [], seen = {};
+    var re = /embed_player_url_\d\\?"\s*:\s*(?:null|\\?"(https?:\/\/[^"\\]+))/g, m;
+    while ((m = re.exec(win)) !== null) {
+      if (m[1] && !seen[m[1]]) { seen[m[1]] = true; out.push(m[1]); }
+    }
+    return out;
+  }
+
+  function embedFromWindow(win) {
+    var list = embedsInWindow(win);
+    return list.length ? list[0] : null;
+  }
+
+  /* Embed adaylarini sirasiyla dener. verifyFn sonucu boolean ya da
+     {ok, preferred} olabilir: preferred (ornegin Turkce dublaj track'li
+     master) ilk gecerli sonucustunde tutulur; hic preferred yoksa ilk
+     gecerli sonuc fallback olarak doner. */
+  function tryEmbedCandidates(embeds, resolveFn, verifyFn) {
+    var firstOk = null;
+    function norm(v) {
+      if (v && typeof v === "object") return { ok: !!v.ok, preferred: !!v.preferred };
+      return { ok: !!v, preferred: !!v };
+    }
+    function step(i) {
+      if (i >= embeds.length) return Promise.resolve(firstOk);
+      return resolveFn(embeds[i]).then(function (resolved) {
+        if (!resolved) return step(i + 1);
+        return verifyFn(resolved).then(function (v) {
+          var r = norm(v);
+          if (!r.ok) return step(i + 1);
+          if (r.preferred) return resolved;
+          if (!firstOk) firstOk = resolved;
+          return step(i + 1);
+        });
+      });
+    }
+    return step(0);
+  }
+
+  /* Master playlist ozeti: gecerli mi, Turkce ses track'i var mi, tum ses
+     dilleri ve en yuksek varyant kalitesi. Sitelerdeki master'larda tur ve
+     eng renditions birlikte bulunur ama hicbiri DEFAULT isaretli degildir;
+     bu yuzden dublajin secilmesi oynaticinin track secimine kalir ve tur
+     track'li master'i tercih etmek en guvenlisi. */
+  function parseMaster(txt) {
+    var t = String(txt || "").replace(/^\s+/, "");
+    var out = { ok: false, hasTurkishAudio: false, audioLangs: [], topQuality: "" };
+    if (t.indexOf("#EXTM3U") !== 0) return out;
+    if (t.indexOf("#EXTINF") === -1 && t.indexOf("#EXT-X-STREAM-INF") === -1) return out;
+    out.ok = true;
+    var lines = t.split("\n"), i, m;
+    var bestH = 0, bestName = "";
+    for (i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (line.indexOf("#EXT-X-MEDIA:") === 0 && /TYPE=AUDIO/i.test(line)) {
+        var lm = line.match(/LANGUAGE="([^"]+)"/i);
+        if (lm) {
+          var lang = lm[1].toLowerCase();
+          if (out.audioLangs.indexOf(lang) === -1) out.audioLangs.push(lang);
+          if (lang === "tur" || lang === "tr") out.hasTurkishAudio = true;
+        }
+      } else if (line.indexOf("#EXT-X-STREAM-INF") === 0) {
+        var rm = line.match(/RESOLUTION=(\d+)x(\d+)/i);
+        if (rm) {
+          var hgt = parseInt(rm[2], 10) || 0;
+          if (hgt > bestH) {
+            bestH = hgt;
+            var nm = line.match(/NAME="([^"]+)"/i);
+            bestName = nm ? nm[1] : "";
+          }
+        }
+      }
+    }
+    if (/^\d{3,4}p$/i.test(bestName)) out.topQuality = bestName.toLowerCase();
+    else if (bestH >= 2160) out.topQuality = "2160p";
+    else if (bestH >= 1440) out.topQuality = "1440p";
+    else if (bestH >= 1080) out.topQuality = "1080p";
+    else if (bestH >= 720) out.topQuality = "720p";
+    else if (bestH >= 480) out.topQuality = "480p";
+    else if (bestH > 0) out.topQuality = bestH + "p";
+    return out;
+  }
+
+  function lastIntField(seg, field) {
+    var re = new RegExp(field + '\\\\?"\\s*:\\s*(\\d+)', "g"), m, last = null;
+    while ((m = re.exec(seg)) !== null) last = parseInt(m[1], 10);
+    return last;
+  }
+
+  function firstStrField(seg, field) {
+    /* Kacislanmis JSON'da kapanis \" karakteri icerik sanilmamali:
+       \. alternatifi yalnizca , " } ] oncesi degilken tuketilir. */
+    var re = new RegExp(field + '\\\\?"\\s*:\\s*\\\\?"((?:[^"\\\\]|\\\\.(?![",}\\]]))*)');
+    var m = re.exec(seg);
+    return m ? m[1] : "";
+  }
+
+  function pageTitleSE(html) {
+    var t = String(html || "");
+    var m = t.match(/<title[^>]*>([^<]*)<\/title>/i);
+    var head = m ? m[1] : "";
+    var sm = head.match(/(\d+)\.\s*Sezon\s*(\d+)\.\s*Bölüm/i) || head.match(/(\d+)\.\s*Sezon\s*(\d+)\.\s*Bolum/i);
+    if (!sm) {
+      var h = t.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+      if (h) sm = h[1].replace(/<[^>]+>/g, " ").match(/(\d+)\s*\.\s*Sezon\s*(\d+)\s*\.\s*Bölüm/i);
+    }
+    return sm ? { season: parseInt(sm[1], 10), episode: parseInt(sm[2], 10) } : null;
+  }
+
+  /* Bolum sayfasi JSON'i tum bolumleri icerir: her bolum nesnesinde
+     season_number/episode_number/title/air_date/tmdb_episode_id ve
+     embed_player_url_1/2 vardir. Ilk embed her zaman sezonun 1. bolumudur;
+     bu yuzden hedef bolum nesnesi bulunup onun embed'i alinir.
+     Eslestirme onceligi: (1) TMDB bolum adi + yayin tarihi (site/TMDB sezon
+     numaralandirmasi ayrilmis olsa bile icerigi bulur), (2) tmdb_episode_id,
+     (3) site sezon/bolum numarasi. Nesne bulundu ama embed yoksa found=true
+     + embed=null donulur; cagiran taraf yanlis bolume dusmemek icin ilk
+     embed'e geri dusmez. */
+  function findEpisodeEmbed(html, season, episode, tmdbEp, isTv) {
+    var text = String(html || "");
+    if (!isTv) {
+      var legacy = extractEmbedUrl(text);
+      return { found: !!legacy, embed: legacy, embeds: legacy ? [legacy] : [] };
+    }
+    var anchors = [], re = /episode_number\\?"\s*:\s*(\d+)/g, m;
+    while ((m = re.exec(text)) !== null) anchors.push({ idx: m.index, ep: parseInt(m[1], 10) });
+    if (!anchors.length) {
+      var tse = pageTitleSE(text);
+      var first = extractEmbedUrl(text);
+      if (first && tse && tse.season === season && tse.episode === episode) return { found: true, embed: first, embeds: [first] };
+      return { found: false, embed: null, embeds: [] };
+    }
+    var byTitleDate = null, byTmdbId = null, bySE = null;
+    var wantTitle = tmdbEp && tmdbEp.name ? norm(tmdbEp.name) : "";
+    var wantDate = tmdbEp && tmdbEp.airDate ? String(tmdbEp.airDate).slice(0, 10) : "";
+    for (var i = 0; i < anchors.length; i++) {
+      var a = anchors[i];
+      var segStart = i === 0 ? Math.max(0, a.idx - 600) : anchors[i - 1].idx;
+      var segEnd = i + 1 < anchors.length ? anchors[i + 1].idx : Math.min(text.length, a.idx + 4000);
+      var seg = text.slice(segStart, segEnd);
+      var anchorRel = a.idx - segStart;
+      var sNum = lastIntField(seg.slice(0, anchorRel), "season_number");
+      var rest = seg.slice(anchorRel);
+      var embeds = embedsInWindow(rest);
+      var embed = embeds.length ? embeds[0] : null;
+      if (!byTitleDate && wantTitle && wantDate) {
+        var tTitle = firstStrField(rest, "title");
+        var tAir = firstStrField(rest, "air_date").slice(0, 10);
+        if (norm(tTitle) === wantTitle && tAir === wantDate) byTitleDate = { found: true, embed: embed, embeds: embeds };
+      }
+      if (!byTmdbId && tmdbEp && tmdbEp.id) {
+        var idm = rest.match(/tmdb_episode_id\\?"\s*:\s*(\d+)/);
+        if (idm && parseInt(idm[1], 10) === tmdbEp.id) byTmdbId = { found: true, embed: embed, embeds: embeds };
+      }
+      if (!bySE && sNum === season && a.ep === episode) {
+        bySE = { found: true, embed: embed, embeds: embeds };
+      }
+    }
+    if (byTitleDate) return byTitleDate;
+    if (byTmdbId) return byTmdbId;
+    if (bySE) return bySE;
+    return { found: false, embed: null, embeds: [] };
+  }
+
+  function tmdbEpisodeInfo(tmdbId, season, episode, apiKey) {
+    var url = "https://api.themoviedb.org/3/tv/" + encodeURIComponent(tmdbId) +
+      "/season/" + encodeURIComponent(season) + "/episode/" + encodeURIComponent(episode) +
+      "?api_key=" + encodeURIComponent(apiKey) + "&language=en-US";
+    return fetchJson(url, { "User-Agent": UA, Accept: "application/json" }).then(function (d) {
+      if (!d || d.success === false || !d.id) return null;
+      return { id: d.id, name: d.name || "", airDate: d.air_date || "" };
+    });
   }
 
   function fetchEmbedPage(url) {
@@ -404,7 +581,7 @@
 
   // -------------------------------------------------------------- episode page
 
-  function getEpisodePage(item, season, episode, isTv) {
+  function getEpisodePage(item, season, episode, isTv, tmdbEp) {
     var desiredType = isTv ? "series" : "movie";
     var sourceUrl = itemPageUrl(item);
     if (sourceUrl && !isUrlType(sourceUrl, desiredType)) {
@@ -418,14 +595,34 @@
       ? BASE + "/dizi/" + slug + "/sezon-" + season + "/bolum-" + episode
       : BASE + "/film/" + slug;
     if (!isUrlType(url, desiredType)) return Promise.resolve(null);
+
+    function fromHtml(html) {
+      var r = findEpisodeEmbed(html, season, episode, tmdbEp, isTv);
+      console.log("[dizifilm] bolum eslesme found=", r.found, "embed=", r.embed ? "var" : "yok", "aday=", (r.embeds || []).length);
+      if (!r.embeds || !r.embeds.length) return null;
+      var idMatch = r.embeds[0].match(/\/embed\/([a-z0-9]+)/i);
+      return { embeds: r.embeds, embedUrl: r.embeds[0], embedId: idMatch ? idMatch[1] : "" };
+    }
+
     return fetchText(url, { "User-Agent": UA, Referer: BASE + "/" })
       .then(function (html) {
-        if (!html) { console.log("[dizifilm] HTML null"); return null; }
-        console.log("[dizifilm] HTML len:", html.length, "idxOf:", html.indexOf("embed_player_url_1"));
-        var embedUrl = extractEmbedUrl(html);
-        if (!embedUrl) { console.log("[dizifilm] embedUrl null"); return null; }
-        var idMatch = embedUrl.match(/\/embed\/([a-z0-9]+)/i);
-        return { embedUrl: embedUrl, embedId: idMatch ? idMatch[1] : "" };
+        if (html) {
+          console.log("[dizifilm] HTML len:", html.length, "idxOf:", html.indexOf("embed_player_url_1"));
+          var direct = fromHtml(html);
+          if (direct) return direct;
+        } else {
+          console.log("[dizifilm] HTML null");
+        }
+        if (!isTv) return null;
+        /* Istenen bolum sayfasi 404 oldu veya sayfadaki nesneler arasinda
+           hedef bolum yok (site/TMDB numaralandirma farki): tum bolumleri
+           iceren dizi sayfasinda TMDB kimligiyle ara. */
+        console.log("[dizifilm] bolum sayfasinda hedef bulunamadi, dizi sayfasinda araniyor");
+        return fetchText(BASE + "/dizi/" + slug, { "User-Agent": UA, Referer: BASE + "/" })
+          .then(function (seriesHtml) {
+            if (!seriesHtml) { console.log("[dizifilm] dizi sayfasi alinamadi"); return null; }
+            return fromHtml(seriesHtml);
+          });
       });
   }
 
@@ -508,14 +705,25 @@
       });
   }
 
+  /* Cozulmus master playlist'i cekip ozetle (gecerlilik + ses track'leri +
+     kalite). Olu link sessizce kullaniciya gitmez, bir sonraki embed denenir. */
+  function probeMaster(url, headers) {
+    return fetchText(url, headers).then(function (txt) {
+      return parseMaster(txt || "");
+    });
+  }
+
   // -------------------------------------------------------------- getStreams
 
   function getStreams(tmdbId, mediaType, season, episode, settings) {
     var tag = "[dizifilm]";
     var isTv = mediaType === "tv" || mediaType === "series";
-    var s = parseInt(season, 10) || 1;
-    var e = parseInt(episode, 10) || 1;
+    /* Sezon 0 (ozel bolumler) gercek bir degerdir; sadece eksik/gecersizse 1 */
+    var s = (season === null || typeof season === "undefined" || season === "") ? 1 : (isNaN(parseInt(season, 10)) ? 1 : parseInt(season, 10));
+    var e = (episode === null || typeof episode === "undefined" || episode === "") ? 1 : (isNaN(parseInt(episode, 10)) ? 1 : parseInt(episode, 10));
     var apiKey = getTmdbKey(settings);
+    var startedAt = Date.now();
+    var epInfoP = isTv ? tmdbEpisodeInfo(tmdbId, s, e, apiKey) : Promise.resolve(null);
 
     return tmdbInfo(tmdbId, isTv, apiKey).then(function (info) {
       if (!info || !info.title) {
@@ -533,6 +741,7 @@
 
       console.log(tag + " Araniyor: " + titles.join(" | ") + (info.year ? " (" + info.year + ")" : ""));
 
+      return epInfoP.then(function (tmdbEp) {
       return findResult(titles, isTv, info.year).then(function (result) {
         if (!result) {
           console.log(tag + " Eslesen sonuc bulunamadi");
@@ -541,44 +750,100 @@
 
         console.log(tag + " Bulundu: " + result.title + " (" + result.slug + ")");
 
-        return getEpisodePage(result, s, e, isTv).then(function (epData) {
-          if (!epData) {
-            console.log(tag + " Bolum sayfasi alinamadi");
+        /* Embed adaylarini sirayla dene; master olu ise sonraki embed'e,
+           hepsi tukenirse yeni tura (sayfayi yeniden cekip tekrar dene)
+           gec. Toplam butce 45 sn (host 60 sn'de olduruyor). */
+        var MAX_ROUNDS = 3;
+        var BUDGET_MS = 45000;
+
+        function buildStream(resolved, embedUrl) {
+          var cleanTitle = String(info.title || "").replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "").trim();
+          var display = cleanTitle + (info.year ? " (" + info.year + ")" : "");
+          if (isTv) display += " S" + s + "E" + e;
+          var master = resolved._master || {};
+          var lang = "tr";
+          if (master.audioLangs && master.audioLangs.length) {
+            lang = master.hasTurkishAudio ? "tr" : (master.audioLangs[0] === "eng" ? "en" : master.audioLangs[0]);
+            display += master.hasTurkishAudio ? " • Türkçe Dublaj" : " • " + master.audioLangs.join("/");
+          }
+          var headers = { "User-Agent": UA, "Referer": resolved.referer || embedUrl };
+          return {
+            name: "Dizifilm",
+            title: display,
+            url: resolved.url,
+            quality: master.topQuality || "Auto",
+            isM3u8: true,
+            type: "hls",
+            language: lang,
+            provider: "dizifilm",
+            headers: headers,
+            subtitles: resolved.subtitles || [],
+            behaviorHints: { bingeGroup: "dizifilm-" + result.slug }
+          };
+        }
+
+        /* Tek tur: sayfayi cek, embed adaylarini dene. Turkce dublaj
+           track'li master preferred sayilir; yoksa ilk gecerli master
+           fallback olarak saklanip sonraki turlarda dublaj aranmaya
+           (butce icinde) devam edilir. */
+        function attemptOnce(round) {
+          if (Date.now() - startedAt > BUDGET_MS) {
+            console.log(tag + " Zaman butcesi doldu, deneme birakiliyor");
+            return Promise.resolve(null);
+          }
+          return getEpisodePage(result, s, e, isTv, tmdbEp).then(function (epData) {
+            if (!epData || !epData.embeds || !epData.embeds.length) {
+              console.log(tag + " Bolum sayfasi/embed alinamadi (tur " + (round + 1) + ")");
+              return null;
+            }
+            console.log(tag + " Embed URL: " + epData.embedUrl + " (aday: " + epData.embeds.length + ", tur: " + (round + 1) + ")");
+            return tryEmbedCandidates(
+              epData.embeds,
+              function (embedUrl) {
+                var idMatch = embedUrl.match(/\/embed\/([a-z0-9]+)/i);
+                return resolveEmbed(embedUrl, idMatch ? idMatch[1] : "").then(function (resolved) {
+                  if (!resolved) {
+                    console.log(tag + " Embed cozulemedi, sonraki deneniyor: " + embedUrl);
+                    return null;
+                  }
+                  return { resolved: resolved, embedUrl: embedUrl };
+                });
+              },
+              function (hit) {
+                var hdrs = { "User-Agent": UA, "Referer": hit.resolved.referer || hit.embedUrl };
+                return probeMaster(hit.resolved.url, hdrs).then(function (pm) {
+                  hit.resolved._master = pm;
+                  if (!pm.ok) console.log(tag + " Master playlist olu, sonraki embed deneniyor");
+                  else console.log(tag + " Master ses: [" + (pm.audioLangs || []).join(",") + "]" + (pm.hasTurkishAudio ? " (dublaj var)" : "") + " kalite: " + (pm.topQuality || "?"));
+                  return { ok: pm.ok, preferred: pm.ok && pm.hasTurkishAudio };
+                });
+              }
+            );
+          });
+        }
+
+        var fallbackHit = null;
+        function runRounds(round) {
+          return attemptOnce(round).then(function (hit) {
+            if (hit && hit.resolved._master && hit.resolved._master.hasTurkishAudio) return hit;
+            if (hit && !fallbackHit) fallbackHit = hit;
+            if (round + 1 < MAX_ROUNDS && Date.now() - startedAt <= BUDGET_MS) {
+              console.log(tag + (hit ? " Dublaj track'li master yok, yeni turda araniyor" : " Tum embedler tukendi/olu, yeni tur deneniyor"));
+              return runRounds(round + 1);
+            }
+            return fallbackHit;
+          });
+        }
+
+        return runRounds(0).then(function (hit) {
+          if (!hit) {
+            console.log(tag + " Video cozulumedi");
             return [];
           }
-
-          console.log(tag + " Embed URL: " + epData.embedUrl);
-
-          return resolveEmbed(epData.embedUrl, epData.embedId).then(function (resolved) {
-            if (!resolved) {
-              console.log(tag + " Video cozulumedi");
-              return [];
-            }
-
-            var cleanTitle = String(info.title || "").replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "").trim();
-            var display = cleanTitle + (info.year ? " (" + info.year + ")" : "");
-            if (isTv) display += " S" + s + "E" + e;
-
-            var headers = { "User-Agent": UA, "Referer": resolved.referer || epData.embedUrl };
-
-            var stream = {
-              name: "Dizifilm",
-              title: display,
-              url: resolved.url,
-              quality: "Auto",
-              isM3u8: true,
-              type: "hls",
-              language: "tr",
-              provider: "dizifilm",
-              headers: headers,
-              subtitles: resolved.subtitles || [],
-              behaviorHints: { bingeGroup: "dizifilm-" + result.slug }
-            };
-
-            console.log(tag + " Kaynak bulundu: 1 kaynak");
-            return [stream];
-          });
+          console.log(tag + " Kaynak bulundu: 1 kaynak");
+          return [buildStream(hit.resolved, hit.embedUrl)];
         });
+      });
       });
     }).catch(function (err) {
       console.log(tag + " Hata: " + (err && err.message));
@@ -789,7 +1054,18 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { getStreams: getStreams, onSettings: onSettings };
+    module.exports = {
+      getStreams: getStreams,
+      onSettings: onSettings,
+      _test: {
+        findEpisodeEmbed: findEpisodeEmbed,
+        extractEmbedUrl: extractEmbedUrl,
+        pageTitleSE: pageTitleSE,
+        embedsInWindow: embedsInWindow,
+        tryEmbedCandidates: tryEmbedCandidates,
+        parseMaster: parseMaster
+      }
+    };
   } else {
     this.getStreams = getStreams;
     this.onSettings = onSettings;
