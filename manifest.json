@@ -234,7 +234,7 @@
     {
       "id": "dizifilm",
       "name": "DiziFilm",
-      "version": "1.0.3",
+      "version": "1.1.0",
       "description": "Dizifilm.life; film ve dizi, Vidmixi HLS, Türkçe dublaj/altyazı",
       "filename": "providers/dizifilm.js",
       "supportedTypes": [
