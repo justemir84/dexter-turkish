@@ -208,7 +208,7 @@
     var url = function (lang) {
       return "https://api.themoviedb.org/3/movie/" + encodeURIComponent(tmdbId) +
         "?api_key=" + encodeURIComponent(apiKey) +
-        "&language=" + lang + "&append_to_response=alternative_titles";
+        "&language=" + lang + "&append_to_response=alternative_titles,external_ids";
     };
     return Promise.all([fetchJson(url("tr-TR")), fetchJson(url("en-US"))]).then(function (arr) {
       var tr = arr[0], en = arr[1];
@@ -233,11 +233,29 @@
         if (!list) continue;
         for (var j = 0; j < list.length && titles.length < 20; j++) add(list[j].title);
       }
-      return {
+      var imdbId = ((en && en.external_ids && en.external_ids.imdb_id) ||
+        (tr && tr.external_ids && tr.external_ids.imdb_id) || "").toLowerCase();
+      var info = {
         titles: titles,
         year: String(d.release_date || "").slice(0, 4),
-        originalLanguage: d.original_language || ""
+        originalLanguage: d.original_language || "",
+        imdbId: imdbId
       };
+      if (!imdbId) return info;
+      /* Cinemeta (IMDb id ile) basligini da havuza ekle: TMDB basliklari
+         site aramasinda tutmazsa meta.name bazi kayitlarda farkli/yerel
+         isimle gelebilir. Tek deneme, hata sessizce gecilir. */
+      return requestText("https://v3-cinemeta.strem.io/meta/movie/" + encodeURIComponent(imdbId) + ".json", {
+        headers: { "User-Agent": UA, "Accept": "application/json" }
+      }, 0).then(function (txt) {
+        if (txt) {
+          try {
+            var cm = JSON.parse(txt);
+            if (cm && cm.meta && cm.meta.name && normTitle(cm.meta.name)) add(cm.meta.name);
+          } catch (e) { /* yok say */ }
+        }
+        return info;
+      }, function () { return info; });
     });
   }
 
@@ -268,17 +286,52 @@
     return out;
   }
 
-  function searchSite(query) {
-    var url = BASE + "/arama/?s=" + encodeURIComponent(query);
-    return requestText(url, {
+  /* POST ajax arama (BigBull sinemacx ile ayni yol): tek hafif istekte
+     dogrudan sonuc kartlari doner; kart URL'si /arama/?fsid=... olup film
+     sayfasina yonlenir. Bos donerse GET arama sayfasina dusulur. */
+  function searchSitePost(query) {
+    var body = "action=ajax_search&arama_kelime=" + encodeURIComponent(query);
+    return requestText(BASE + "/arama/", {
+      method: "POST",
       headers: {
         "User-Agent": UA,
         "Referer": BASE + "/",
+        "X-Requested-With": "XMLHttpRequest",
+        "Content-Type": "application/x-www-form-urlencoded",
         "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8"
-      }
-    }, 1).then(function (html) {
+      },
+      body: body
+    }, 0).then(function (html) {
       if (!html || isBlocked(html)) return [];
-      return parseSearch(html);
+      var out = [], seen = {};
+      var re = /<a[^>]+class="[^"]*\barama_s\b[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, m;
+      while ((m = re.exec(html)) !== null) {
+        var href = decodeEntities(m[1]);
+        var title = stripTags((m[2].match(/<span[^>]*class="title"[^>]*>([\s\S]*?)<\/span>/i) || [])[1] ||
+          (m[2].match(/<span[^>]*class="text"[^>]*>([\s\S]*?)<\/span>/i) || [])[1]);
+        if (!href || seen[href]) continue;
+        seen[href] = 1;
+        var year = (stripTags((m[2].match(/<span[^>]*class="year"[^>]*>([\s\S]*?)<\/span>/i) || [])[1]).match(/\b(?:19|20)\d{2}\b/) || [])[0] || "";
+        out.push({ url: resolveUrl(BASE + "/", href), title: title, year: year, dub: false, sub: false });
+      }
+      return out;
+    });
+  }
+
+  function searchSite(query) {
+    return searchSitePost(query).then(function (cards) {
+      if (cards && cards.length) return cards;
+      var url = BASE + "/arama/?s=" + encodeURIComponent(query);
+      return requestText(url, {
+        headers: {
+          "User-Agent": UA,
+          "Referer": BASE + "/",
+          "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8"
+        }
+      }, 1).then(function (html) {
+        if (!html || isBlocked(html)) return [];
+        return parseSearch(html);
+      });
     });
   }
 
@@ -297,6 +350,24 @@
     var hasDub = /Dublaj/i.test(detay) || /icon_flag_tr/.test(html);
     var hasSub = /Altyaz/i.test(detay) || /icon_subtitle/.test(html);
 
+    /* Sayfadaki IMDb kimlikleri: tam sayfa taramasi (iliskili icerik
+       karisabilir; tekil id durumunda guclu sinyal) ve baslik/H1 bolgesi. */
+    var imdbIds = [], seenImdb = {}, imm;
+    var imRes = [/imdb\.com\/title\/(tt\d{6,9})/gi, /"imdb_id"\s*:\s*"(tt\d{6,9})"/gi];
+    for (var iri = 0; iri < imRes.length; iri++) {
+      while ((imm = imRes[iri].exec(html)) !== null) {
+        var ttid = imm[1].toLowerCase();
+        if (!seenImdb[ttid]) { seenImdb[ttid] = 1; imdbIds.push(ttid); }
+      }
+    }
+    var titleTag = stripTags((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1]);
+    var headerImdbIds = [], hre = /\b(tt\d{6,9})\b/gi, hm;
+    var headerText = titleTag + " " + h1;
+    while ((hm = hre.exec(headerText)) !== null) {
+      var hid = hm[1].toLowerCase();
+      if (headerImdbIds.indexOf(hid) === -1) headerImdbIds.push(hid);
+    }
+
     var buttons = [], re = /<button[^>]*rel="([^"]+)"[^>]*>([\s\S]*?)<\/button>/gi, m;
     while ((m = re.exec(html)) !== null) {
       var label = stripTags(m[2]);
@@ -310,6 +381,8 @@
     return {
       url: pageUrl,
       tmdbId: tmdbId,
+      imdbIds: imdbIds,
+      headerImdbIds: headerImdbIds,
       title: h1.replace(/\s+[İi]zle\s*$/i, "").trim(),
       originalTitle: h2,
       year: year.replace(/[^\d]/g, ""),
@@ -359,15 +432,22 @@
   function findPage(info, tmdbId) {
     var queries = info.titles.slice(0, 4);
     var found = [];
+    /* Host (Nuvio) scraper'i sure sinirinda oldurur; sinirsiz sirali sorgu
+       yerine arama toplam ~25 sn ile sinirli, bulunan en iyi adayla devam. */
+    var searchDeadline = Date.now() + 25000;
     function nextQuery(i) {
       if (i >= queries.length) return Promise.resolve(found);
+      if (i > 0 && Date.now() > searchDeadline) return Promise.resolve(found);
       return searchSite(queries[i]).then(function (list) {
+        var exact = false;
         for (var k = 0; k < list.length; k++) {
           var s = score(list[k], info);
           if (s < 0) continue;
           list[k].score = s;
+          if (s >= 100) exact = true;
           found.push(list[k]);
         }
+        if (exact) return found;
         return nextQuery(i + 1);
       });
     }
@@ -383,10 +463,27 @@
       var best = null;
       function nextPage(j) {
         if (j >= uniq.length) return Promise.resolve(best);
+        if (j > 0 && Date.now() > searchDeadline) return Promise.resolve(best);
         return fetchPage(uniq[j].url).then(function (page) {
           if (!page) return nextPage(j + 1);
+          /* IMDb dogrulama (BigBull __pageMismatch kalibi): sayfada tekil
+             IMDb id varsa ve istenenle uyusmuyorsa sayfa yanlis filmindir;
+             baslik/H1'deki id'ler de ayni sekilde kontrol edilir. Sayfada
+             cok sayida id (oneriler vb.) varsa yalnizca eslesme pozitif
+             sinyal sayilir. */
+          var imdbState = null;
+          if (info.imdbId && page.imdbIds && page.imdbIds.length) {
+            if (page.imdbIds.indexOf(info.imdbId) !== -1) imdbState = true;
+            else if (page.imdbIds.length === 1) imdbState = false;
+          }
+          if (imdbState === null && info.imdbId && page.headerImdbIds && page.headerImdbIds.length) {
+            imdbState = page.headerImdbIds.indexOf(info.imdbId) !== -1;
+          }
+          if (imdbState === false) return nextPage(j + 1);
           // TMDB id kesin eslesme: hemen kabul et.
           if (page.tmdbId && String(page.tmdbId) === String(tmdbId)) return page;
+          // IMDb kesin eslesme de ayni guçte kabul edilir.
+          if (imdbState === true) return page;
           var ps = score({ title: page.title, year: page.year }, info);
           if (page.originalTitle) {
             ps = Math.max(ps, score({ title: page.originalTitle, year: page.year }, info));
