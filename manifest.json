@@ -1,12 +1,12 @@
 {
   "name": "Justelemir TR",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi, SezonlukDizi, LiderFilm, FilmModu, KultFilmler ve DiziBoxIzle; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
   "scrapers": [
     {
       "id": "sinemacc",
       "name": "Sinema.cc",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "description": "sinemacc.com film saglayicisi. TMDB baslik + yil eslesmesi, dublaj/altyazi etiketleri, HLS kalite ve PMT/SPS'ten kodek okuma.",
       "filename": "providers/sinemacc.js",
       "supportedTypes": [
