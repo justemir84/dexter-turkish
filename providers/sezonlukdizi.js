@@ -30,6 +30,7 @@
   var BASE = "https://sezonlukdizi.cc";
   var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
   var TMDB_KEY_FALLBACK = "439c478a771f35c05022f9feabcca01c";
+  var TMDB_KEY_SECONDARY = "90b2cae8d7161e8ba0f3836240d7d352";
   var TIMEOUT = 20000;
   var TAG = "[sezonlukdizi]";
 
@@ -326,6 +327,60 @@
     };
   }
 
+  // TMDB ana zinciri bos donerse: ikinci anahtar -> elfhosted TMDB proxy ->
+  // wikidata (TMDB id -> IMDb) -> Cinemeta basligi. (BigBull wrapper'larindaki
+  // cok katmanli fallback deseninin yerel karsiligi.)
+  function tmdbFallback(id, isTv) {
+    var path = isTv ? "tv" : "movie";
+    var hdrs = { "User-Agent": UA, "Accept": "application/json" };
+    function byKey(key) {
+      var url = "https://api.themoviedb.org/3/" + path + "/" + encodeURIComponent(id) +
+        "?api_key=" + encodeURIComponent(key) + "&language=tr-TR&append_to_response=alternative_titles";
+      return fetchText(url, hdrs).then(function (txt) { return tmdbParse(parseJson(txt), isTv); });
+    }
+    function byElf() {
+      var cfg = encodeURIComponent(JSON.stringify({ language: "tr-TR" }));
+      var url = "https://tmdb.elfhosted.com/" + cfg + "/" + path + "/" + encodeURIComponent(id);
+      return fetchText(url, hdrs).then(function (txt) {
+        var info = tmdbParse(parseJson(txt), isTv);
+        return info && info.title ? info : null;
+      });
+    }
+    function byCinemeta() {
+      var prop = isTv ? "P4983" : "P4947";
+      var wdUrl = "https://www.wikidata.org/w/api.php?format=json&action=query&list=search&srlimit=1&srsearch=" +
+        encodeURIComponent("haswbstatement:" + prop + "=" + id);
+      return fetchText(wdUrl, hdrs).then(function (txt) {
+        var hits = (((parseJson(txt) || {}).query || {}).search) || [];
+        if (!hits.length || !hits[0].title) return null;
+        var entUrl = "https://www.wikidata.org/w/api.php?format=json&action=wbgetentities&props=claims&ids=" + encodeURIComponent(hits[0].title);
+        return fetchText(entUrl, hdrs).then(function (txt2) {
+          var ents = ((parseJson(txt2) || {}).entities) || {};
+          var tt = "";
+          for (var k in ents) {
+            var rows = ((ents[k] || {}).claims || {}).P345 || [];
+            for (var i = 0; i < rows.length; i++) {
+              var v = rows[i] && rows[i].mainsnak && rows[i].mainsnak.datavalue && rows[i].mainsnak.datavalue.value;
+              if (v && /^tt\d+$/.test(String(v))) { tt = String(v); break; }
+            }
+            if (tt) break;
+          }
+          if (!tt) return null;
+          var cmUrl = "https://v3-cinemeta.strem.io/meta/" + path + "/" + encodeURIComponent(tt) + ".json";
+          return fetchText(cmUrl, hdrs).then(function (txt3) {
+            var meta = ((parseJson(txt3) || {}).meta) || {};
+            return meta.name ? { title: meta.name, original: meta.name, alternatives: [], year: String(meta.year || "") } : null;
+          });
+        });
+      });
+    }
+    return byKey(TMDB_KEY_SECONDARY).then(function (info) {
+      return info && info.title ? info : byElf();
+    }).then(function (info) {
+      return info && info.title ? info : byCinemeta();
+    }).catch(function () { return null; });
+  }
+
   function tmdbInfo(tmdbId, isTv, apiKey) {
     var id = String(tmdbId || "");
     if (id.indexOf("tt") === 0) {
@@ -359,6 +414,8 @@
         }
         return info;
       });
+    }).then(function (info) {
+      return info && info.title ? info : tmdbFallback(id, isTv);
     });
   }
 
@@ -419,7 +476,7 @@
   }
 
   function findSlug(titles, year) {
-    var queries = dedupe(titles).slice(0, 3);
+    var queries = dedupe(titles).slice(0, 5);
     var pool = [];
     function consider(items) {
       for (var i = 0; i < items.length; i++) pool.push(items[i]);
@@ -468,7 +525,7 @@
     return findSlug(titles, year).then(function (hit) {
       var slugs = [];
       if (hit && hit.slug) slugs.push(hit.slug);
-      var guesses = dedupe(titles).slice(0, 3);
+      var guesses = dedupe(titles).slice(0, 5);
       for (var i = 0; i < guesses.length; i++) {
         var g = slugify(guesses[i]);
         if (g && slugs.indexOf(g) === -1) slugs.push(g);
@@ -1225,9 +1282,9 @@
             }
             if (fm) {
               return getEmbedSrc(fm.id, ep.url).then(function (src) {
-                if (!src || src === "captcha") return processDil(idx + 1, out);
+                if (!src || src === "captcha") return nextAlt(0);
                 return resolveFilemoon(src, ep.url).then(function (resolved) {
-                  if (!resolved) return processDil(idx + 1, out);
+                  if (!resolved) return nextAlt(0);
                   return buildStreams(resolved, ctx, dil).then(function (streams) {
                     return processDil(idx + 1, out.concat(streams));
                   });
@@ -1238,6 +1295,7 @@
             function nextAlt(ai) {
               if (ai >= alts.length || ai >= 3) return processDil(idx + 1, out);
               var alt = alts[ai];
+              if (fm && alt && alt.id === fm.id) return nextAlt(ai + 1);
               return getEmbedSrc(alt.id, ep.url).then(function (src) {
                 if (!src || src === "captcha") return nextAlt(ai + 1);
                 return resolveGenericEmbed(src, ep.url, alt.baslik).then(function (resolved) {
