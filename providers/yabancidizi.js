@@ -586,11 +586,13 @@ function langFromLabel(label) {
   return "TR Altyazi";
 }
 
-function m3u8FromEmbed(embedUrl, lang) {
-  return request(embedUrl, { headers: { "Referer": "https://vidmoly.biz/" } }).then(function (html) {
+function m3u8FromEmbed(embedUrl, lang, pageUrl) {
+  // VidMoly embed sayfasi artik yalniz gomulu sayfanin (bolum sayfasi) referer'ini
+  // kabul ediyor; vidmoly referer'i "Erisim Engeli" sayfasi donduruyor.
+  return request(embedUrl, { headers: { "Referer": pageUrl || (BASE + "/") } }).then(function (html) {
     var m = /file\s*:\s*['"](https?:\/\/[^'"<>]+\.m3u8[^'"<>]*)['"]/i.exec(html);
     if (!m) return null;
-    var headers = { "User-Agent": UA, "Referer": "https://vidmoly.biz/", "Accept": "*/*" };
+    var headers = { "User-Agent": UA, "Referer": embedUrl, "Accept": "*/*" };
     return {
       name: "YabanciDizi " + lang,
       title: "YabanciDizi [" + lang + " | VidMoly | 1080p]",
@@ -634,7 +636,7 @@ function extractStreams(epUrl) {
     function next(i, out) {
       if (i >= ids.length) return Promise.resolve(out);
       var id = ids[i];
-      return m3u8FromEmbed(VIDMOLY + "/embed-" + id + ".html", langs[id]).then(function (stream) {
+      return m3u8FromEmbed(VIDMOLY + "/embed-" + id + ".html", langs[id], epUrl).then(function (stream) {
         if (stream && !seenUrls[stream.url]) {
           seenUrls[stream.url] = 1;
           out.push(stream);
