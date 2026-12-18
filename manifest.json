@@ -1,6 +1,6 @@
 {
   "name": "Justelemir TR",
-  "version": "1.3.4",
+  "version": "1.3.5",
   "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi, SezonlukDizi, LiderFilm, FilmModu, KultFilmler ve DiziBoxIzle; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
   "scrapers": [
     {
@@ -125,7 +125,7 @@
     {
       "id": "yabancidizi",
       "name": "YabancıDizi",
-      "version": "1.8.50",
+      "version": "1.8.60",
       "description": "YabanciDizi arsivi (yabancidizi.news); TMDB baslik eslesmesi, VidMoly 1080p HLS, TR dublaj/altyazi etiketleri. Anthology kaynakli ES5 portu.",
       "filename": "providers/yabancidizi.js",
       "supportedTypes": [
