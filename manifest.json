@@ -1,6 +1,6 @@
 {
   "name": "Justelemir TR",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi, SezonlukDizi, LiderFilm, FilmModu, KultFilmler ve DiziBoxIzle; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
   "scrapers": [
     {
@@ -234,8 +234,8 @@
     {
       "id": "dizifilm",
       "name": "DiziFilm",
-      "version": "1.1.0",
-      "description": "Dizifilm.life; film ve dizi, Vidmixi HLS, Türkçe dublaj/altyazı",
+      "version": "1.2.0",
+      "description": "Dizifilmizle.to; film ve dizi, Vidmixi HLS, Türkçe dublaj/altyazı",
       "filename": "providers/dizifilm.js",
       "supportedTypes": [
         "movie",
@@ -250,7 +250,7 @@
         "tr",
         "en"
       ],
-      "logo": "https://www.google.com/s2/favicons?domain=dizifilm.life&sz=128"
+      "logo": "https://www.google.com/s2/favicons?domain=dizifilmizle.to&sz=128"
     },
     {
       "id": "sezonlukdizi",
