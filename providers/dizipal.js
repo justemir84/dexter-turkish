@@ -1,6 +1,6 @@
-// @provider {"id": "dizipal", "name": "DiziPal", "types": ["movie", "tv"], "domain": "dizipal2165.com", "formats": ["m3u8", "mp4"], "sample": "tt0133093:movie:1:1", "description": "DiziPal (2165) - Turkce dizi ve film arsivi; ajax-search -> data-cfg -> ajax-player-config -> embed (xupload/fireplayer) HLS.", "verified": true, "version":"1.0.20"}
+// @provider {"id": "dizipal", "name": "DiziPal", "types": ["movie", "tv"], "domain": "dizipal2168.com", "formats": ["m3u8", "mp4"], "sample": "tt0133093:movie:1:1", "description": "DiziPal (2168) - Turkce dizi ve film arsivi; ajax-search -> data-cfg -> ajax-player-config -> embed (xupload/fireplayer) HLS.", "verified": true, "version":"1.0.21"}
 /**
- * dizipal — Nuvio provider (bb-nuvio), dizipal2165.com sürümü.
+ * dizipal — Nuvio provider (bb-nuvio), dizipal2168.com sürümü.
  * Eski 1599 sitesi (PBKDF2/AES enc + dplayer82) Cloudflare challenge arkasına
  * geçtiği için bu akış kullanılamıyor; 2165 ayrı bir PHP sitesidir.
  * Flow: Cinemeta/wikidata başlığı -> GET /ajax-search -> /film/<slug> veya
@@ -13,7 +13,7 @@
  */
 
 var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
-var BASE = "https://dizipal2165.com";
+var BASE = "https://dizipal2168.com";
 
 // ------------------------------------------------------------------ cookies
 
