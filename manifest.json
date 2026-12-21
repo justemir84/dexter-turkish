@@ -1,6 +1,6 @@
 {
   "name": "Justelemir TR",
-  "version": "1.3.5",
+  "version": "1.3.6",
   "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi, SezonlukDizi, LiderFilm, FilmModu, KultFilmler ve DiziBoxIzle; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
   "scrapers": [
     {
@@ -85,7 +85,7 @@
     {
       "id": "dizipal",
       "name": "DiziPal",
-      "version": "1.0.20",
+      "version": "1.0.21",
       "description": "DiziPal (dizipal2165.com) - Turkce dizi ve film arsivi; ajax-search -> data-cfg -> ajax-player-config -> embed (xupload/fireplayer) HLS, _bcs dogrulamali.",
       "filename": "providers/dizipal.js",
       "supportedTypes": [
