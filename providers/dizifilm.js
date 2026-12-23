@@ -1,9 +1,10 @@
 /**
- * dizifilm - Dizifilm / Dizifilmizle (dizifilmizle.to) 
+ * dizifilm - Dizifilm / Dizifilmizle (dizifilmizle.to) provider for Nuvio
  *
  * Flow:
  *   TMDB id -> TMDB basligi (tr) + alternatif basliklar + yil
- *   -> Dizifilm /api/search?q=  (film ve dizi sonuclari)
+ *   -> Dizifilm /ajax/arama/?q=  (yeni canli arama; eski /api/search 404)
+ *      film ve dizi sonuclari ({ad,yol,resim,alt})
  *   -> /dizi/{slug}/sezon-{s}/bolum-{e}  (bolum sayfasi JSON'undaki bolum
  *      nesnesinden dogru embed secilir: TMDB bolum adi+tarihi > tmdb_episode_id
  *      > site sezon/bolum numarasi; sayfadaki ilk embed sezonun 1. bolumudur)
@@ -12,7 +13,7 @@
  *   -> video_location  (master HLS playlist, calisir)
  *
  * Notlar:
- * - Arama API'si /api/search?q= (JSON dondurur)
+ * - Arama API'si /ajax/arama/?q= (JSON dizi dondurur; eski /api/search kaldirildi)
  * - Bolum sayfasi server-side render edilir; embed_player_url_1 HTML'de yer alir
  * - Vidmixi/dosyaload embed sayfalarindaki bePlayer() cagrisindaki sifreli JSON cozulur
  *   (AES-256-CBC, sifre = video ID, salt/iv = JSON'daki s ve iv alanlari)
@@ -440,7 +441,7 @@
 
   function itemYear(item) {
     if (!item) return 0;
-    var values = [item.year, item.release_year, item.release_date, item.first_air_date, item.start_year, item.date];
+    var values = [item.year, item.release_year, item.release_date, item.first_air_date, item.start_year, item.date, item.alt];
     for (var i = 0; i < values.length; i++) {
       var m = String(values[i] || "").match(/(?:19|20)\d{2}/);
       if (m) return parseInt(m[0], 10) || 0;
@@ -496,12 +497,40 @@
 
   // -------------------------------------------------------------- searching
 
+  function normalizeSearchItem(item) {
+    if (!item || typeof item !== "object") return item;
+    var url = String(item.url || item.yol || item.href || item.permalink || item.link || "");
+    if (url && url.charAt(0) === "/" && !/^https?:\/\//i.test(url)) url = BASE + url;
+    var ym = String(item.alt || item.resim || "").match(/(?:19|20)\d{2}/);
+    return {
+      title: item.title || item.ad || item.name || "",
+      name: item.name || item.ad || item.title || "",
+      url: url,
+      slug: item.slug || "",
+      year: item.year || (ym ? ym[0] : ""),
+      alt: item.alt || ""
+    };
+  }
+
   function searchSite(query) {
-    var url = BASE + "/api/search?q=" + encodeURIComponent(query);
-    return fetchJson(url, { "User-Agent": UA, Referer: BASE + "/", Accept: "application/json" })
+    var headers = { "User-Agent": UA, Referer: BASE + "/", Accept: "application/json" };
+    /* Yeni arama ucu: /ajax/arama/?q= -> [{ad,yol,resim,alt}]. Eski
+       /api/search?q= artik 404 donuyor; uyum icin yedek olarak denenir. */
+    return fetchJson(BASE + "/ajax/arama/?q=" + encodeURIComponent(query), headers)
       .then(function (d) {
-        if (!d || !d.success || !Array.isArray(d.results)) return [];
-        return d.results;
+        if (Array.isArray(d)) {
+          return d.map(normalizeSearchItem);
+        }
+        if (d && Array.isArray(d.results)) return d.results.map(normalizeSearchItem);
+        return [];
+      })
+      .then(function (items) {
+        if (items.length) return items;
+        return fetchJson(BASE + "/api/search?q=" + encodeURIComponent(query), headers)
+          .then(function (d) {
+            if (!d || !d.success || !Array.isArray(d.results)) return [];
+            return d.results.map(normalizeSearchItem);
+          });
       });
   }
 
@@ -581,6 +610,25 @@
 
   // -------------------------------------------------------------- episode page
 
+  /* Site sezon numaralandirmasi TMDB'den ayrilabilir (or. TMDB S6E17
+     "Law and Oracle" sitede S8E4). Dizi sayfasindaki bolum listesinde
+     <small> icinde bolum adi yazar; TMDB bolum adiyla eslesen baglantiyi bul. */
+  function findEpisodeHrefByName(html, name) {
+    var want = norm(decodeEntities(name || ""));
+    if (!want) return "";
+    var re = /<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g, m;
+    while ((m = re.exec(String(html || ""))) !== null) {
+      var href = decodeEntities(m[1]);
+      if (!/\/dizi\/[^/"]+\/sezon-\d+\/bolum-\d+/i.test(href)) continue;
+      var inner = m[2];
+      var sm = inner.match(/<small[^>]*>([\s\S]*?)<\/small>/i);
+      var label = sm ? sm[1] : inner;
+      label = decodeEntities(label.replace(/<[^>]+>/g, " "));
+      if (norm(label) === want) return href;
+    }
+    return "";
+  }
+
   function getEpisodePage(item, season, episode, isTv, tmdbEp) {
     var desiredType = isTv ? "series" : "movie";
     var sourceUrl = itemPageUrl(item);
@@ -604,26 +652,53 @@
       return { embeds: r.embeds, embedUrl: r.embeds[0], embedId: idMatch ? idMatch[1] : "" };
     }
 
-    return fetchText(url, { "User-Agent": UA, Referer: BASE + "/" })
-      .then(function (html) {
-        if (html) {
-          console.log("[dizifilm] HTML len:", html.length, "idxOf:", html.indexOf("embed_player_url_1"));
-          var direct = fromHtml(html);
-          if (direct) return direct;
-        } else {
+    function directEmbedFromHtml(html) {
+      var e = extractEmbedUrl(html);
+      if (!e) return null;
+      var idMatch = e.match(/\/embed\/([a-z0-9]+)/i);
+      return { embeds: [e], embedUrl: e, embedId: idMatch ? idMatch[1] : "" };
+    }
+
+    /* Site sezon numaralandirmasi TMDB'den ayrilabildigi icin once TMDB
+       bolum adiyla dizi sayfasindaki listeden dogru bolumu bul; bulunamazsa
+       dogrudan /sezon-{s}/bolum-{e} adresine dus. */
+    function viaSeriesName() {
+      if (!isTv || !tmdbEp || !tmdbEp.name) return Promise.resolve(null);
+      return fetchText(BASE + "/dizi/" + slug, { "User-Agent": UA, Referer: BASE + "/" })
+        .then(function (seriesHtml) {
+          if (!seriesHtml) return null;
+          var href = findEpisodeHrefByName(seriesHtml, tmdbEp.name);
+          if (!href) {
+            console.log("[dizifilm] bolum adi dizi sayfasinda bulunamadi:", tmdbEp.name);
+            return null;
+          }
+          var epUrl = /^https?:\/\//i.test(href) ? href : BASE + (href.charAt(0) === "/" ? href : "/" + href);
+          if (!isUrlType(epUrl, desiredType)) return null;
+          console.log("[dizifilm] bolum adi ile bulundu:", epUrl);
+          return fetchText(epUrl, { "User-Agent": UA, Referer: BASE + "/" })
+            .then(function (html) {
+              if (!html) return null;
+              return directEmbedFromHtml(html) || fromHtml(html);
+            });
+        });
+    }
+
+    function viaDirectUrl() {
+      return fetchText(url, { "User-Agent": UA, Referer: BASE + "/" })
+        .then(function (html) {
+          if (html) {
+            console.log("[dizifilm] HTML len:", html.length, "idxOf:", html.indexOf("embed_player_url_1"));
+            return fromHtml(html);
+          }
           console.log("[dizifilm] HTML null");
-        }
-        if (!isTv) return null;
-        /* Istenen bolum sayfasi 404 oldu veya sayfadaki nesneler arasinda
-           hedef bolum yok (site/TMDB numaralandirma farki): tum bolumleri
-           iceren dizi sayfasinda TMDB kimligiyle ara. */
-        console.log("[dizifilm] bolum sayfasinda hedef bulunamadi, dizi sayfasinda araniyor");
-        return fetchText(BASE + "/dizi/" + slug, { "User-Agent": UA, Referer: BASE + "/" })
-          .then(function (seriesHtml) {
-            if (!seriesHtml) { console.log("[dizifilm] dizi sayfasi alinamadi"); return null; }
-            return fromHtml(seriesHtml);
-          });
-      });
+          return null;
+        });
+    }
+
+    return viaSeriesName().then(function (named) {
+      if (named) return named;
+      return viaDirectUrl();
+    });
   }
 
   function resolveEmbed(embedUrl, embedId) {
@@ -1063,7 +1138,9 @@
         pageTitleSE: pageTitleSE,
         embedsInWindow: embedsInWindow,
         tryEmbedCandidates: tryEmbedCandidates,
-        parseMaster: parseMaster
+        parseMaster: parseMaster,
+        findEpisodeHrefByName: findEpisodeHrefByName,
+        normalizeSearchItem: normalizeSearchItem
       }
     };
   } else {
