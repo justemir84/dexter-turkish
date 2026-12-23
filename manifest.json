@@ -1,7 +1,7 @@
 {
   "name": "Justelemir TR",
-  "version": "1.3.6",
-  "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi, SezonlukDizi, LiderFilm, FilmModu, KultFilmler ve DiziBoxIzle; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
+  "version": "1.3.7",
+  "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi, SezonlukDizi, LiderFilm, FilmModu, KultFilmler, DiziBoxIzle, Sinecini ve Dizilab; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
   "scrapers": [
     {
       "id": "sinemacc",
@@ -66,7 +66,7 @@
     {
       "id": "dizilla",
       "name": "Dizilla",
-      "version": "1.0.20",
+      "version": "1.0.50",
       "description": "Dizilla yabanci dizi arsivi (HLS + Turkce altyazi).",
       "filename": "providers/dizilla.js",
       "supportedTypes": [
@@ -353,6 +353,46 @@
         "tr"
       ],
       "logo": "https://www.google.com/s2/favicons?domain=diziboxizle.com&sz=128"
+    },
+    {
+      "id": "sinecini",
+      "name": "Sinecini",
+      "version": "1.0.2",
+      "description": "Sinecini film ve dizi arşivi; TMDB/IMDb eşleşmesi, TorBox kaynak çözümleme, HLS/MP4 akışları ve Türkçe dublaj/altyazı.",
+      "filename": "providers/sinecini.js",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "mp4",
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "tr"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=sinecini.com&sz=128"
+    },
+    {
+      "id": "dizilab",
+      "name": "Dizilab",
+      "version": "1.0.28",
+      "description": "Dizilab yabancı dizi arşivi; Türkçe dublaj ve altyazılı HLS akışları.",
+      "filename": "providers/dizilab.js",
+      "supportedTypes": [
+        "tv"
+      ],
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "tr"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=dizilab.cc&sz=128"
     }
   ]
 }
