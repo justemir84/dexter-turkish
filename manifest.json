@@ -1,6 +1,6 @@
 {
   "name": "Justelemir TR",
-  "version": "1.3.7",
+  "version": "1.3.8",
   "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi, SezonlukDizi, LiderFilm, FilmModu, KultFilmler, DiziBoxIzle, Sinecini ve Dizilab; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
   "scrapers": [
     {
@@ -66,7 +66,7 @@
     {
       "id": "dizilla",
       "name": "Dizilla",
-      "version": "1.0.50",
+      "version": "1.0.60",
       "description": "Dizilla yabanci dizi arsivi (HLS + Turkce altyazi).",
       "filename": "providers/dizilla.js",
       "supportedTypes": [
