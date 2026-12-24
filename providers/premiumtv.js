@@ -1,5 +1,5 @@
 /**
- * premiumtv - provider for Nuvio
+ * premiumtv - provider 
  *
  * Akis:
  *   TMDB id -> TMDB external_ids ile IMDb id (tt...) fallback: tmdb:{id}
