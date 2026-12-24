@@ -1,7 +1,7 @@
 {
   "name": "Justelemir TR",
-  "version": "1.3.8",
-  "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi, SezonlukDizi, LiderFilm, FilmModu, KultFilmler, DiziBoxIzle, Sinecini ve Dizilab; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
+  "version": "1.3.9",
+  "description": "Sinema.cc, SetFilmizle, Dizibox, Dizilla, DiziPal, RecTV, YabanciDizi, DiziBal, FilmEkseni, DiziFilm, DiziMom, JustFlix, HDFilmDelisi, SezonlukDizi, LiderFilm, FilmModu, KultFilmler, DiziBoxIzle, Sinecini, Dizilab ve PremiumTV; yil dogrulamali eslesme, Turkce dublaj/altyazi ve HLS kodek (H.264/HEVC/AAC/AC-3) bilgisi",
   "scrapers": [
     {
       "id": "sinemacc",
@@ -393,6 +393,28 @@
         "tr"
       ],
       "logo": "https://www.google.com/s2/favicons?domain=dizilab.cc&sz=128"
+    },
+    {
+      "id": "premiumtv",
+      "name": "PremiumTV (CNCVerse)",
+      "version": "1.0.0",
+      "description": "CNCVerse Bridge uzerinden etkin Cloudstream eklentilerinin tum kaynaklari; tek katalog, tum siteler",
+      "filename": "providers/premiumtv.js",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "tr",
+        "en"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=cncverse.pages.dev&sz=128"
     }
   ]
 }
