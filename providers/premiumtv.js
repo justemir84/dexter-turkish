@@ -1,5 +1,5 @@
 /**
- * premiumtv - CNCVerse Bridge (kullanicinin kendi addon linki) provider for Nuvio
+ * premiumtv - provider for Nuvio
  *
  * Akis:
  *   TMDB id -> TMDB external_ids ile IMDb id (tt...) fallback: tmdb:{id}
