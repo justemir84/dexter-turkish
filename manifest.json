@@ -396,9 +396,9 @@
     },
     {
       "id": "premiumtv",
-      "name": "PremiumTV (CNCVerse)",
-      "version": "1.0.0",
-      "description": "CNCVerse Bridge uzerinden etkin Cloudstream eklentilerinin tum kaynaklari; tek katalog, tum siteler",
+      "name": "PremiumTV",
+      "version": "1.0.1",
+      "description": "tek katalog, tum siteler",
       "filename": "providers/premiumtv.js",
       "supportedTypes": [
         "movie",
