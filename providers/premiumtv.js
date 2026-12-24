@@ -1,5 +1,5 @@
 /**
- * premiumtv - provider 
+ * premiumtv 
  *
  * Akis:
  *   TMDB id -> TMDB external_ids ile IMDb id (tt...) fallback: tmdb:{id}
@@ -115,6 +115,22 @@
     return "und";
   }
 
+  function sourceOf(s) {
+    var title = String(s.title || "");
+    var m = title.match(/Source:\s*([^\n]+)/i);
+    if (m) {
+      var src = m[1].trim().replace(/\s+/g, " ").replace(/^CNC Verse\s*•\s*/i, "");
+      if (src) return src;
+    }
+    var name = String(s.name || "");
+    var ix = name.lastIndexOf("•");
+    if (ix >= 0) {
+      var tail = name.slice(ix + 1).trim();
+      if (tail) return tail;
+    }
+    return "";
+  }
+
   function mapStream(s) {
     if (!s || !s.url || !/^https?:\/\//i.test(s.url)) return null;
     var headers = { "User-Agent": UA };
@@ -142,13 +158,14 @@
         });
       }
     }
-    var firstLine = String(s.title || "").split("\n")[0].trim();
-    var nameClean = String(s.name || "").replace(/^[^A-Za-z0-9]+/, "").trim();
-    var title = nameClean ? (nameClean + " — " + firstLine) : (firstLine || "PremiumTV");
+    var firstLine = String(s.title || "").split("\n")[0].trim().replace(/^[^A-Za-z0-9]+/, "").trim();
+    var source = sourceOf(s);
     var q = qualityOf(String(s.name || "") + " " + String(s.title || ""));
     var hls = isHlsUrl(s.url);
+    var title = firstLine || "PremiumTV";
+    if (source && title.indexOf(source) === -1) title += " • " + source;
     return {
-      name: "PremiumTV",
+      name: "PremiumTV - " + (source ? source + " " : "") + q,
       title: title,
       url: s.url,
       quality: q,
@@ -228,7 +245,7 @@
     module.exports = {
       getStreams: getStreams,
       onSettings: onSettings,
-      _test: { qualityOf: qualityOf, isHlsUrl: isHlsUrl, mapStream: mapStream }
+      _test: { qualityOf: qualityOf, isHlsUrl: isHlsUrl, mapStream: mapStream, sourceOf: sourceOf }
     };
   } else {
     this.getStreams = getStreams;
