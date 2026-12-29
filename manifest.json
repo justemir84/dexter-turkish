@@ -123,27 +123,6 @@
       "logo": "https://www.google.com/s2/favicons?domain=a.psrectv80.xyz&sz=128"
     },
     {
-      "id": "yabancidizi",
-      "name": "YabancıDizi",
-      "version": "1.8.60",
-      "description": "YabanciDizi arsivi (yabancidizi.news); TMDB baslik eslesmesi, VidMoly 1080p HLS, TR dublaj/altyazi etiketleri. Anthology kaynakli ES5 portu.",
-      "filename": "providers/yabancidizi.js",
-      "supportedTypes": [
-        "movie",
-        "tv"
-      ],
-      "enabled": true,
-      "hasSettings": false,
-      "formats": [
-        "m3u8"
-      ],
-      "contentLanguage": [
-        "tr",
-        "en"
-      ],
-      "logo": "https://www.google.com/s2/favicons?domain=yabancidizi.news&sz=128"
-    },
-    {
       "id": "hdfilmdelisi",
       "name": "HDFilmDelisi",
       "version": "1.0.0",
@@ -211,11 +190,18 @@
       "description": "dizibal.org - film ve diziler icin HLS kaynaklari (Turkce dublaj/altyazi)",
       "version": "1.0.1",
       "filename": "providers/dizibal.js",
-      "supportedTypes": ["movie", "tv"],
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8"],
-      "contentLanguage": ["tr"],
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "tr"
+      ],
       "logo": "https://www.google.com/s2/favicons?domain=dizibal.org&sz=128"
     },
     {
@@ -224,11 +210,18 @@
       "version": "1.0.3",
       "description": "FilmEkseni.pro - film ve dizi (sezon/bolum); 1080p HLS, Turkce altyazi",
       "filename": "providers/filmekseni.js",
-      "supportedTypes": ["movie", "tv"],
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
       "enabled": true,
       "hasSettings": false,
-      "formats": ["m3u8"],
-      "contentLanguage": ["tr"],
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "tr"
+      ],
       "logo": "https://www.google.com/s2/favicons?domain=filmekseni.pro&sz=128"
     },
     {
