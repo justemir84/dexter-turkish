@@ -415,6 +415,26 @@
         "en"
       ],
       "logo": "https://www.google.com/s2/favicons?domain=cncverse.pages.dev&sz=128"
+    },
+    {
+      "id": "vixolity",
+      "name": "Vixolity",
+      "version": "1.0.0",
+      "description": "Vixolity (ha.vixolity.com) HLS arşivi; TMDB/IMDb eşleşmeli, Türkçe dublaj/altyazılı akışlar (kaynak: nuvio-ultra trvixolity uyarlaması).",
+      "filename": "providers/vixolity.js",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "tr"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=vixolity.com&sz=128"
     }
   ]
 }
