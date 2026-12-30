@@ -1,29 +1,3 @@
-/**
- * sezonlukdizi - SezonlukDizi (sezonlukdizi.cc) provider for Nuvio
- *
- * Akis:
- *   TMDB id -> TMDB basligi (tr/en) + alternatifler + yil
- *   -> POST /ajax/arama.asp (diziler listesi: title (yil) + /diziler/{slug}.html)
- *   -> /{slug}/{S}-sezon-{E}-bolum.html -> #dilsec data-id (bid)
- *   -> POST /ajax/dataAlternatif22.asp {bid, dil}   (dil: 1=altyazi, 0=dublaj)
- *   -> POST /ajax/dataEmbed22.asp {id} -> Filemoon iframe (bysejikuar.com/e/{fid})
- *   -> Filemoon cozum zinciri:
- *        POST /api/videos/access/challenge + ECDSA-P256 attest  (fingerprint token)
- *        POST /api/videos/{fid}/embed/captcha  -> PoW (nonce/difficulty/token)
- *        PoW cozum (bundle hash'i, saf JS) -> POST .../embed/captcha/verify
- *        POST /api/videos/{fid}/embed/playback {fingerprint} + X-Captcha-Token
- *        playback.key_parts/version/iv/payload -> AES-256-GCM ac -> sources/tracks (m3u8)
- *
- * Notlar:
- * - Diger alternatifler (Pixel/VidMoly/Streamruby/Okru/ABStream/Dzen) sitede
- *   Cloudflare Turnstile gecidine takiliyor; iframe yerine reCAPTCHADATA donuyor.
- *   Bu yuzden yalnizca Filemoon alternatifi cozulebiliyor (her iki dilde de
- *   genelde mevcut). Turnstile gecidi conventional embed adresini hicbir
- *   zaman vermezse o alternatif atlanir.
- * - Site yalnizca dizi barindirir; filmler harici bir siteye yonlendirilir.
- * - Hermes/QuickJS uyumu: async/await, arrow, template literal yok.
- *   ECDSA/GHASH icin BigInt; diger her sey ES5 + Promise.
- */
 (function () {
   "use strict";
 
@@ -998,14 +972,33 @@
 
   // ------------------------------------------------------- Filemoon resolve
 
-  var fpCache = null; // {fp, expiresAt}
+  var fpCache = null; // {fp, expiresAt, origin}
 
-  function fmAttest(origin) {
+  // Filemoon API cagrilari Sec-Fetch-* basliklari olmadan nginx 403 donuyor
+  // (node/curl ile dogrulandi; python Sec-Fetch ile 200). Device fetch
+  // koprusu (OkHttp) bu basliklari koruyor. x-embed-* degerleri upstream
+  // akisla birebir: origin = bare host, parent = embed sayfasi URL'si,
+  // referer = site koku.
+  function fmApiHeaders(apiOrigin, embedFrameUrl, embedOrigin, fid) {
+    return {
+      "Referer": embedFrameUrl || (apiOrigin + "/"),
+      "Origin": apiOrigin,
+      "Accept": "*/*",
+      "Sec-Fetch-Dest": "empty",
+      "Sec-Fetch-Mode": "cors",
+      "Sec-Fetch-Site": "same-origin",
+      "x-embed-origin": "sezonlukdizi.cc",
+      "x-embed-parent": embedOrigin + "/e/" + fid,
+      "x-embed-referer": "https://sezonlukdizi.cc/"
+    };
+  }
+
+  function fmAttest(apiOrigin, headers) {
     var now = Date.now();
-    if (fpCache && fpCache.fp && fpCache.expiresAt > now + 30000) {
+    if (fpCache && fpCache.fp && fpCache.origin === apiOrigin && fpCache.expiresAt > now + 30000) {
       return Promise.resolve(fpCache.fp);
     }
-    return fetchRaw(origin + "/api/videos/access/challenge", { method: "POST", headers: { Referer: origin + "/" } })
+    return jsonPost(apiOrigin + "/api/videos/access/challenge", {}, headers)
       .then(function (txt) {
         var ch = parseJson(txt);
         if (!ch || !ch.nonce || !ch.challenge_id) return null;
@@ -1033,25 +1026,37 @@
           storage: { cookie: "", local_storage: "", indexed_db: "", cache_storage: "" },
           attributes: { entropy: "low" }
         };
-        return jsonPost(origin + "/api/videos/access/attest", body, { Referer: origin + "/" }).then(function (atxt) {
+        return jsonPost(apiOrigin + "/api/videos/access/attest", body, headers).then(function (atxt) {
           var att = parseJson(atxt);
           if (!att || !att.token) return null;
           var fp = { token: att.token, viewer_id: att.viewer_id || "", device_id: att.device_id || "", confidence: att.confidence };
           var exp = att.expires_at ? Date.parse(att.expires_at) : NaN;
-          fpCache = { fp: fp, expiresAt: isNaN(exp) ? Date.now() + 240000 : exp - 30000 };
+          fpCache = { fp: fp, expiresAt: isNaN(exp) ? Date.now() + 240000 : exp - 30000, origin: apiOrigin };
           return fp;
         });
       })
       .catch(function () { return null; });
   }
 
-  function fmEmbedHeaders(origin, fid, epUrl) {
-    return {
-      "Referer": origin + "/e/" + fid,
-      "X-Embed-Origin": "https://sezonlukdizi.cc",
-      "X-Embed-Referer": epUrl,
-      "X-Embed-Parent": "https://sezonlukdizi.cc"
+  // Once embed/details cagrilir: embed_frame_url gercek API hostunu verir
+  // (orn. ahetxy.org); challenge/captcha/playback o hostta kosar.
+  function fmDetails(embedOrigin, fid) {
+    var headers = {
+      "Referer": "https://sezonlukdizi.cc/",
+      "Origin": "https://sezonlukdizi.cc",
+      "Accept": "*/*",
+      "Sec-Fetch-Dest": "empty",
+      "Sec-Fetch-Mode": "cors",
+      "Sec-Fetch-Site": "same-origin",
+      "x-embed-origin": "sezonlukdizi.cc",
+      "x-embed-parent": embedOrigin + "/e/" + fid,
+      "x-embed-referer": "https://sezonlukdizi.cc/"
     };
+    return fetchText(embedOrigin + "/api/videos/" + fid + "/embed/details", headers).then(function (txt) {
+      var d = parseJson(txt);
+      if (!d) return null;
+      return { embedFrameUrl: d.embed_frame_url || "", directBaseUrl: d.direct_base_url || "" };
+    }).then(null, function () { return null; });
   }
 
   function resolveFilemoon(embedUrl, epUrl) {
@@ -1059,52 +1064,76 @@
       String(embedUrl || "").match(/^(https?:\/\/[^\/]+)\/d\/([A-Za-z0-9_-]+)/i);
     if (!m) return Promise.resolve(null);
     var origin = m[1], fid = m[2];
-    var eh = fmEmbedHeaders(origin, fid, epUrl);
-    var base = origin + "/api/videos/" + fid;
 
-    function playback(fp, captchaToken) {
-      var h = {};
-      var k;
-      for (k in eh) h[k] = eh[k];
-      if (captchaToken) h["X-Captcha-Token"] = captchaToken;
-      var body = fp ? { fingerprint: fp } : {};
-      return jsonPost(base + "/embed/playback", body, h).then(function (txt) {
-        var d = parseJson(txt);
-        if (!d || !d.playback) return null;
-        return decryptPlayback(d.playback);
-      });
+    function tryApi(apiOrigin, embedFrameUrl) {
+      var eh = fmApiHeaders(apiOrigin, embedFrameUrl, origin, fid);
+      var base = apiOrigin + "/api/videos/" + fid;
+
+      function playback(fp, captchaToken) {
+        var h = {};
+        var k;
+        for (k in eh) h[k] = eh[k];
+        if (captchaToken) h["X-Captcha-Token"] = captchaToken;
+        var body = fp ? { fingerprint: fp } : {};
+        return jsonPost(base + "/embed/playback", body, h).then(function (txt) {
+          var d = parseJson(txt);
+          if (!d || !d.playback) return null;
+          return decryptPlayback(d.playback);
+        });
+      }
+
+      return fmAttest(apiOrigin, eh).then(function (fp) {
+        var startBody = fp ? { fingerprint: fp } : {};
+        return jsonPost(base + "/embed/captcha", startBody, eh).then(function (txt) {
+          var cap = parseJson(txt);
+          if (!cap || !cap.pow_nonce) {
+            if (fp) {
+              return jsonPost(base + "/embed/captcha", {}, eh).then(function (t2) { return parseJson(t2); });
+            }
+            return null;
+          }
+          return cap;
+        }).then(function (cap) {
+          if (!cap || !cap.pow_nonce || !cap.pow_token) return null;
+          console.log(TAG + " Filemoon PoW: difficulty " + cap.pow_difficulty);
+          var sol = solvePow(cap.pow_nonce, cap.pow_difficulty);
+          if (sol === null) {
+            console.log(TAG + " Filemoon PoW zaman asimi");
+            return null;
+          }
+          var verifyBody = { pow_token: cap.pow_token, solution: sol };
+          if (fp) verifyBody.fingerprint = fp;
+          return jsonPost(base + "/embed/captcha/verify", verifyBody, eh).then(function (txt) {
+            var ver = parseJson(txt);
+            if (!ver || ver.status !== "ok" || !ver.token) return null;
+            return playback(fp, ver.token);
+          });
+        }).then(function (pb) {
+          if (!pb) return null;
+          return { origin: origin, fid: fid, sources: pb.sources || [], tracks: pb.tracks || [], poster: pb.poster_url || "" };
+        });
+      }).catch(function () { return null; });
     }
 
-    return fmAttest(origin).then(function (fp) {
-      var startBody = fp ? { fingerprint: fp } : {};
-      return jsonPost(base + "/embed/captcha", startBody, eh).then(function (txt) {
-        var cap = parseJson(txt);
-        if (!cap || !cap.pow_nonce) {
-          if (fp) {
-            return jsonPost(base + "/embed/captcha", {}, eh).then(function (t2) { return parseJson(t2); });
-          }
-          return null;
-        }
-        return cap;
-      }).then(function (cap) {
-        if (!cap || !cap.pow_nonce || !cap.pow_token) return null;
-        console.log(TAG + " Filemoon PoW: difficulty " + cap.pow_difficulty);
-        var sol = solvePow(cap.pow_nonce, cap.pow_difficulty);
-        if (sol === null) {
-          console.log(TAG + " Filemoon PoW zaman asimi");
-          return null;
-        }
-        var verifyBody = { pow_token: cap.pow_token, solution: sol };
-        if (fp) verifyBody.fingerprint = fp;
-        return jsonPost(base + "/embed/captcha/verify", verifyBody, eh).then(function (txt) {
-          var ver = parseJson(txt);
-          if (!ver || ver.status !== "ok" || !ver.token) return null;
-          return playback(fp, ver.token);
+    return fmDetails(origin, fid).then(function (det) {
+      var frameUrl = det && det.embedFrameUrl ? det.embedFrameUrl : "";
+      var mm = String(frameUrl).match(/^(https?:\/\/[^\/]+)/i);
+      var apiOrigin = mm ? mm[1] : origin;
+      var tries = [];
+      function pushTry(o) {
+        if (o && tries.indexOf(o) === -1) tries.push(o);
+      }
+      pushTry(apiOrigin);
+      pushTry(origin);
+      pushTry("https://filemoon.sx");
+      var chain = Promise.resolve(null);
+      tries.forEach(function (o) {
+        chain = chain.then(function (found) {
+          if (found) return found;
+          return tryApi(o, o === apiOrigin ? frameUrl : "");
         });
-      }).then(function (pb) {
-        if (!pb) return null;
-        return { origin: origin, fid: fid, sources: pb.sources || [], tracks: pb.tracks || [], poster: pb.poster_url || "" };
       });
+      return chain;
     }).catch(function () { return null; });
   }
 
