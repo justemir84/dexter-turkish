@@ -1,18 +1,3 @@
-/**
- * diziboxizle - DiziBoxİzle (diziboxizle.com) provider for Nuvio
- *
- * Akis:
- *   TMDB id -> TMDB basliklari (tr + en + orijinal)
- *   -> site aramasi (WP categories WP posts HTML /?s= categorytitle kartlari)
- *   -> dizi sayfasi bolum linkleri (<slug>-<s>-sezon-<e>-bolum)
- *   -> bolum sayfasi iframe'leri: vidmoly (file: m3u8) / ok.ru (data-options)
- *
- * Notlar:
- * - Akis Anthology diziboxizle referans alinarak ES5 + Promise'e uyarlandi
- *   (SERIES_MAP sabit haritasi dahil edilmedi; arama WP/HTML uclariyla yapilir).
- * - Sadece dizi (tv) destekler.
- * - Hermes uyumlu: async/await yok, yalnizca Promise zinciri.
- */
 (function () {
   "use strict";
 
@@ -171,7 +156,10 @@
             if (Array.isArray(posts)) {
               posts.forEach(function (post) {
                 var pm = String((post && post.link) || "").match(/diziboxizle\.com\/([a-z0-9-]+?)(?:-\d+-sezon|\d*)-?\d*-bolum/i);
-                if (pm) push(pm[1], (post.title && post.title.rendered) || pm[1]);
+                // Baslik olarak post basligi (bolum adi) DEGIL slug kullan:
+                // "Terminator Zero 1.Sezon 4.Bolum" gibi bolum basliklari
+                // yanlis seriyi eslesme sanmaya yol aciyordu.
+                if (pm) push(pm[1], pm[1].replace(/-/g, " "));
               });
             }
             // 3) HTML arama (categorytitle kartlari)
@@ -191,16 +179,29 @@
   function pickBestSeries(candidates, targetTitle) {
     if (!candidates || !candidates.length) return null;
     var cleanTarget = cleanNoSpace(targetTitle);
+    if (!cleanTarget) return null;
     var i;
+    // Tam eslesme (baslik veya slug)
     for (i = 0; i < candidates.length; i++) {
       if (cleanNoSpace(candidates[i].title) === cleanTarget ||
           cleanNoSpace(candidates[i].slug) === cleanTarget) return candidates[i];
     }
+    // Onek eslesmesi: kisa aday uzunu ezmemeli (sayisal basliklarda ozellikle;
+    // "12" gibi kisa aday her sayisal basligi yakaliyordu). Oran sarti var.
     for (i = 0; i < candidates.length; i++) {
-      var c = cleanNoSpace(candidates[i].title);
-      if (c && cleanTarget && (c.indexOf(cleanTarget) !== -1 || cleanTarget.indexOf(c) !== -1)) return candidates[i];
+      var cands = [cleanNoSpace(candidates[i].title), cleanNoSpace(candidates[i].slug)];
+      for (var k = 0; k < cands.length; k++) {
+        var c = cands[k];
+        if (!c || c.length < 4) continue;
+        var shorter = Math.min(c.length, cleanTarget.length);
+        var longer = Math.max(c.length, cleanTarget.length);
+        if (shorter / longer < 0.5) continue;
+        if (c.indexOf(cleanTarget) === 0 || cleanTarget.indexOf(c) === 0) return candidates[i];
+      }
     }
-    return candidates[0];
+    // Ilk adaya dusme YOK (eslesmeyen baslikta alakasiz dizi aciliyordu:
+    // "12 12 12" icin Terminator Zero donmesi bu yuzdendi).
+    return null;
   }
 
   // ------------------------------------------------------------------ bolumler
